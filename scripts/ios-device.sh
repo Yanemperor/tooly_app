@@ -7,17 +7,18 @@ mkdir -p "$out"
 plist="$out/Info.plist"
 plutil -convert xml1 -o "$plist" Runner/Info.plist
 plutil -remove UIMainStoryboardFile "$plist"
-plutil -remove UILaunchStoryboardName "$plist"
-plutil -insert UILaunchScreen -dictionary "$plist"
 plutil -insert CFBundleIcons -json '{"CFBundlePrimaryIcon":{"CFBundleIconFiles":["Icon-App-60x60"]}}' "$plist"
 args=(-configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO SYMROOT="$out" OBJROOT="$out/objects")
 xcodebuild -project Pods/Pods.xcodeproj -target Pods-Runner "${args[@]}"
 xcodebuild -project Runner.xcodeproj -target Runner "${args[@]}" \
-  'EXCLUDED_SOURCE_FILE_NAMES=Assets.xcassets *.storyboard' \
+  'EXCLUDED_SOURCE_FILE_NAMES=Assets.xcassets Main.storyboard' \
   'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEVICE_ONLY' \
   INFOPLIST_FILE="$plist"
 app="$out/Release-iphoneos/Runner.app"
 cp Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@*.png "$app/"
+cp Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage*.png "$app/"
+test -d "$app/Base.lproj/LaunchScreen.storyboardc"
+test "$(plutil -extract UILaunchStoryboardName raw "$app/Info.plist")" = LaunchScreen
 test -x "$app/Runner"
 test -f "$app/Frameworks/App.framework/App"
 test -f "$app/Frameworks/Flutter.framework/Flutter"

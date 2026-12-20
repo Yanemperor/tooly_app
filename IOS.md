@@ -23,7 +23,7 @@ export PATH="$HOME/Developer/flutter/bin:$PATH"
 bash scripts/ios-device.sh
 ```
 
-该脚本单独构建 Release 真机目标，跳过依赖模拟器运行时的资源目录和 storyboard 编译。仅此路径启用 DEVICE_ONLY，用代码创建 Flutter 窗口，使用系统默认启动背景和独立 PNG 图标。产物 `build/ios-device/Suiyong-unsigned.ipa` 需签名后安装。Xcode 的常规 Run 按钮仍可能提示下载。此路径已验证编译和打包，启动界面和图标仍需在真机确认。
+该脚本单独构建 Release 真机目标，跳过资源目录和 Main.storyboard 编译，保留 LaunchScreen.storyboard。仅此路径启用 DEVICE_ONLY，用代码创建 Flutter 窗口，使用白底「随用」启动图和独立 PNG 图标。产物 `build/ios-device/Suiyong-unsigned.ipa` 需签名后安装。Xcode 的常规 Run 按钮仍可能提示下载。此路径已验证编译和打包，启动界面和图标仍需在真机确认。
 
 ### 常规 Xcode 路径
 

@@ -29,7 +29,11 @@ class AppDelegate: FlutterAppDelegate, UIImagePickerControllerDelegate,
     #if DEVICE_ONLY
       // The device-only build omits Main.storyboard and its Flutter controller.
       window = UIWindow(frame: UIScreen.main.bounds)
-      window.rootViewController = FlutterViewController(project: nil, nibName: nil, bundle: nil)
+      let controller = FlutterViewController(project: nil, nibName: nil, bundle: nil)
+      if controller.splashScreenView == nil {
+        _ = controller.loadDefaultSplashScreenView()
+      }
+      window.rootViewController = controller
       window.makeKeyAndVisible()
     #endif
     GeneratedPluginRegistrant.register(with: self)
