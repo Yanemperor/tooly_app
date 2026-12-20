@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import '../app/modules/suiyong/home.dart';
 import 'package:get/get.dart';
 
 abstract final class AppPages {
@@ -6,7 +6,10 @@ abstract final class AppPages {
   static final pages = <GetPage>[
     GetPage(
       name: root,
-      page: () => const Scaffold(body: Center(child: Text('工具狸'))),
+      page: () => const Home(),
+      binding: BindingsBuilder(() {
+        Get.put(ShelfController());
+      }),
     ),
   ];
 }

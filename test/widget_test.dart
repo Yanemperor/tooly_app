@@ -1,3 +1,4 @@
+import 'package:tooly_app/app/modules/suiyong/home.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tooly_app/main.dart';
@@ -7,9 +8,14 @@ import 'package:tooly_app/widgets/al_search_bar.dart';
 
 void main() {
   testWidgets('启动无需网络配置且只有一个导航栈', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      ios,
+      (call) async => null,
+    );
     await tester.pumpWidget(const MyApp());
     await tester.pumpAndSettle();
-    expect(find.text('工具狸'), findsOneWidget);
+    expect(find.text('文案'), findsNWidgets(2));
+    expect(find.textContaining('无法读取'), findsOneWidget);
     expect(find.byType(Navigator), findsOneWidget);
   });
 

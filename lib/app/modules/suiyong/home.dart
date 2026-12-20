@@ -1,0 +1,457 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:get/get.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
+import 'data.dart';
+import 'storage.dart';
+part 'editor.dart';
+part 'actions.dart';
+
+const ios = MethodChannel('suiyong');
+const icons = [
+  Icons.notes_rounded,
+  Icons.photo_library_outlined,
+  Icons.cake_outlined,
+  Icons.settings_outlined,
+];
+void toast(String msg) {
+  final context = Get.context;
+  if (context == null) return;
+  ScaffoldMessenger.of(context)
+    ..removeCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+    );
+}
+
+Future<bool> ask(String title, String body, String yes) async =>
+    await Get.dialog<bool>(
+      AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back(result: false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Get.back(result: true),
+            child: Text(yes),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+Future<String?> choose(String title, List<String> items) =>
+    Get.bottomSheet<String>(
+      SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              title: Text(title, maxLines: 5, overflow: TextOverflow.ellipsis),
+            ),
+            for (final s in items)
+              ListTile(title: Text(s), onTap: () => Get.back(result: s)),
+          ],
+        ),
+      ),
+      backgroundColor: Get.theme.colorScheme.surface,
+    );
+
+class ShelfController extends GetxController with WidgetsBindingObserver {
+  late Storage store;
+  final rows = <RowData>[];
+  int tab = 0, count = 0;
+  String search = '', status = '读取中', version = '', error = '';
+  bool ready = false, busy = false, limited = false;
+  DateTime? signed;
+  DateTime now = DateTime.now();
+  Timer? timer;
+  Map<String, DateTime> dates = {};
+  @override
+  void onReady() {
+    super.onReady();
+    WidgetsBinding.instance.addObserver(this);
+    ios.setMethodCallHandler((_) async => syncReminders());
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      store = Storage(
+        Directory((await ios.invokeMethod<String>('directory'))!),
+      );
+      version = await ios.invokeMethod<String>('version') ?? '';
+      signed = DateTime.tryParse(
+        await ios.invokeMethod<String>("signature") ?? "",
+      );
+      rows.addAll(await store.load());
+      ready = true;
+      error = '';
+      syncReminders();
+      timer = Timer.periodic(const Duration(minutes: 1), (_) {
+        if (dateOnly(now) != dateOnly(DateTime.now())) syncReminders();
+      });
+    } catch (_) {
+      error = '无法读取本机数据，请检查存储空间并在 iOS 上重试';
+      update();
+    }
+  }
+
+  @override
+  void onClose() {
+    timer?.cancel();
+    ios.setMethodCallHandler(null);
+    WidgetsBinding.instance.removeObserver(this);
+    super.onClose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) syncReminders();
+  }
+
+  bool syncing = false, again = false;
+  void syncReminders() async {
+    if (!ready || isClosed) return;
+    now = DateTime.now();
+    dates = {
+      for (final r in rows)
+        if (r['kind'] == 2 && r['birthday']) r['id']: upcoming(r, now).first,
+    };
+    update();
+    if (syncing) {
+      again = true;
+      return;
+    }
+    syncing = true;
+    try {
+      final all = reminders(rows, now, signed: signed);
+      limited = all.length > 64;
+      final info =
+          (await ios.invokeMapMethod<String, dynamic>(
+            'schedule',
+            all.take(64).toList(),
+          ))!;
+      status = info['status'];
+      count = info['count'];
+      if (status == '已授权' && count != all.take(64).length) status = '部分调度失败';
+      if (!isClosed) update();
+      final id = await ios.invokeMethod<String>('tap');
+      if (id == "signature") {
+        tab = 3;
+        update();
+      } else if (id != null && !isClosed) {
+        tab = 2;
+        update();
+        final r = rows.firstWhereOrNull((r) => r['kind'] == 2 && r['id'] == id);
+        if (r != null) await details(r);
+      }
+    } catch (_) {
+      status = '提醒同步失败';
+      if (!isClosed) update();
+    } finally {
+      syncing = false;
+      if (again) {
+        again = false;
+        syncReminders();
+      }
+    }
+  }
+
+  Future<void> guard(Future<void> Function() action) async {
+    if (busy) return;
+    busy = true;
+    try {
+      await action();
+    } on PlatformException catch (e) {
+      toast(e.message ?? '系统操作失败');
+    } catch (_) {
+      toast('操作失败，请检查文件格式和可用空间');
+    } finally {
+      busy = false;
+    }
+  }
+
+  Future<void> change(RowData r, {bool remove = false, String? photo}) async {
+    final next = rows.where((a) => a['id'] != r['id']).toList();
+    if (!remove) {
+      next.add({...r, 'updated': DateTime.now().microsecondsSinceEpoch});
+    }
+    try {
+      if (photo != null) await File(photo).copy(store.image(r['image']).path);
+      await store.commit(next, rows);
+    } catch (_) {
+      if (photo != null) await discard(store.image(r['image']));
+      rethrow;
+    }
+    rows
+      ..clear()
+      ..addAll(next);
+    if (r['kind'] == 2) {
+      syncReminders();
+    } else {
+      update();
+    }
+  }
+
+  List<RowData> list(int k) {
+    final result =
+        rows
+            .where(
+              (r) =>
+                  r['kind'] == k &&
+                  (k != 2 ||
+                      r['name'].toLowerCase().contains(search.toLowerCase())),
+            )
+            .toList();
+    result.sort((a, b) {
+      if (k == 2) {
+        final diff = (dates[a['id']] ?? DateTime.utc(9999)).compareTo(
+          dates[b['id']] ?? DateTime.utc(9999),
+        );
+        if (diff != 0) return diff;
+      } else if (a['pin'] != b['pin']) {
+        return a['pin'] ? -1 : 1;
+      }
+      return b['updated'].compareTo(a['updated']);
+    });
+    return result;
+  }
+
+  String birthdayLabel(RowData r) {
+    final b = dates[r['id']];
+    if (b == null) return '未设置生日';
+    final days = b.difference(dateOnly(now)).inDays;
+    return "${r['lunar'] ? '农历' : '公历'} ${r['year'] == '' ? '' : "${r['year']}年"}${r['lunar'] && r['leap'] ? '闰' : ''}${r['month']}月${r['day']}日\n${ymd(b)} · ${days == 0 ? '今天生日' : '还有 $days 天'}";
+  }
+}
+
+class Home extends StatelessWidget {
+  const Home({super.key});
+  @override
+  Widget build(BuildContext context) => GetBuilder<ShelfController>(
+    builder:
+        (c) => Scaffold(
+          appBar: AppBar(
+            centerTitle: false,
+            title: Text(
+              tabs[c.tab],
+              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+            ),
+            actions: [
+              if (c.ready && c.tab < 3)
+                IconButton(
+                  tooltip: '新增',
+                  icon: const Icon(Icons.add_circle_outline),
+                  onPressed: () => c.edit(fresh(c.tab)),
+                ),
+            ],
+          ),
+          body:
+              !c.ready
+                  ? Center(
+                    child:
+                        c.error.isEmpty
+                            ? const CircularProgressIndicator()
+                            : TextButton(
+                              onPressed: c.load,
+                              child: Text(c.error),
+                            ),
+                  )
+                  : IndexedStack(
+                    index: c.tab,
+                    children: [
+                      for (int k = 0; k < 3; k++) page(c, k),
+                      c.settings(),
+                    ],
+                  ),
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: c.tab,
+            onDestinationSelected: (i) {
+              FocusScope.of(context).unfocus();
+              c.tab = i;
+              c.update();
+            },
+            destinations: [
+              for (int i = 0; i < 4; i++)
+                NavigationDestination(icon: Icon(icons[i]), label: tabs[i]),
+            ],
+          ),
+        ),
+  );
+  Widget page(ShelfController c, int k) {
+    final items = c.list(k);
+    return Column(
+      children: [
+        if (k == 2)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: SearchBar(
+              elevation: const WidgetStatePropertyAll(0),
+              leading: const Icon(Icons.search),
+              hintText: '搜索姓名',
+              onChanged: (s) {
+                c.search = s;
+                c.update();
+              },
+            ),
+          ),
+        if (k == 2 && c.limited) const Text('仅安排最近 64 条提醒，请定期打开随用刷新'),
+        Expanded(
+          child:
+              items.isEmpty
+                  ? Center(
+                    child:
+                        k == 2 && c.search != ''
+                            ? const Text('没有匹配的朋友')
+                            : Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  icons[k],
+                                  size: 64,
+                                  color: Get.theme.colorScheme.primary,
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  [
+                                    '保存常用文字，轻点即可复制',
+                                    '收藏二维码，随时查看原图',
+                                    '记下朋友的生日，提前收到提醒',
+                                  ][k],
+                                ),
+                                const SizedBox(height: 16),
+                                FilledButton.icon(
+                                  onPressed: () => c.edit(fresh(k)),
+                                  icon: const Icon(Icons.add),
+                                  label: Text('新增${tabs[k]}'),
+                                ),
+                              ],
+                            ),
+                  )
+                  : ListView.builder(
+                    key: PageStorageKey(k),
+                    padding: const EdgeInsets.all(12),
+                    itemCount: items.length,
+                    itemBuilder: (_, i) {
+                      final r = items[i];
+                      return Slidable(
+                        key: ValueKey(r['id']),
+                        endActionPane: ActionPane(
+                          motion: const DrawerMotion(),
+                          children: [
+                            SlidableAction(
+                              onPressed: (_) => c.edit(r),
+                              label: '编辑',
+                              backgroundColor: Get.theme.colorScheme.primary,
+                            ),
+                            SlidableAction(
+                              onPressed:
+                                  (_) => c.guard(() async {
+                                    if (await ask(
+                                      '删除${tabs[k]}？',
+                                      r['name'],
+                                      '删除',
+                                    )) {
+                                      await c.change(r, remove: true);
+                                    }
+                                  }),
+                              label: '删除',
+                              backgroundColor: Get.theme.colorScheme.error,
+                            ),
+                          ],
+                        ),
+                        child: Card(
+                          elevation: 0,
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 6,
+                            ),
+                            leading:
+                                k == 1
+                                    ? ClipRRect(
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: Image.file(
+                                        c.store.image(r['image']),
+                                        width: 56,
+                                        height: 56,
+                                        fit: BoxFit.cover,
+                                        cacheWidth: 200,
+                                        errorBuilder:
+                                            (_, __, ___) =>
+                                                const Icon(Icons.broken_image),
+                                      ),
+                                    )
+                                    : null,
+                            title: Text(
+                              "${r['pin'] ? '📌 ' : ''}${r['name']}",
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  k == 0
+                                      ? r['text']
+                                      : k == 1
+                                      ? r['text'] == ''
+                                          ? '未识别 · 点按重试'
+                                          : "已保存内容 · ${r['method']}"
+                                      : c.birthdayLabel(r),
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (k == 0 &&
+                                    (r['once'] || r['target'] != targets.first))
+                                  Text(
+                                    [
+                                      if (r['once']) '一次性',
+                                      if (r['target'] != targets.first)
+                                        r['target'],
+                                    ].join(' · '),
+                                    style: TextStyle(
+                                      color: Get.theme.colorScheme.primary,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            trailing:
+                                k == 0
+                                    ? FilledButton.tonal(
+                                      onPressed: () => c.copy(r),
+                                      child: const Text('复制'),
+                                    )
+                                    : k == 1
+                                    ? IconButton(
+                                      onPressed: () => c.photoMenu(r),
+                                      icon: const Icon(Icons.more_horiz),
+                                    )
+                                    : const Icon(Icons.chevron_right),
+                            onTap: () {
+                              if (k == 0) {
+                                c.edit(r);
+                              } else if (k == 1) {
+                                c.openPhoto(r);
+                              } else {
+                                c.details(r);
+                              }
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+        ),
+      ],
+    );
+  }
+}

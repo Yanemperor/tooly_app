@@ -1,3 +1,4 @@
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
@@ -18,7 +19,14 @@ class MyApp extends StatelessWidget {
       splitScreenMode: true,
       builder:
           (_, __) => GetMaterialApp(
-            title: '工具狸',
+            title: '随用',
+            locale: const Locale('zh', 'CN'),
+            supportedLocales: const [Locale('zh', 'CN')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            darkTheme: ThemeData(
+              colorSchemeSeed: AppColors.primary,
+              brightness: Brightness.dark,
+            ),
             debugShowCheckedModeBanner: false,
             theme: ThemeData(colorSchemeSeed: AppColors.primary),
             initialRoute: AppPages.root,
