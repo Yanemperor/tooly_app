@@ -83,12 +83,12 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
     try {
       store = Storage(
         Directory((await ios.invokeMethod<String>('directory'))!),
+        channel: ios,
       );
       version = await ios.invokeMethod<String>('version') ?? '';
-      signed = DateTime.tryParse(
-        await ios.invokeMethod<String>("signature") ?? "",
-      );
+      store.signature = await ios.invokeMethod<String>("signature") ?? "";
       rows.addAll(await store.load());
+      signed = DateTime.tryParse(store.signature);
       ready = true;
       error = '';
       syncReminders();
@@ -96,7 +96,7 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
         if (dateOnly(now) != dateOnly(DateTime.now())) syncReminders();
       });
     } catch (_) {
-      error = '无法读取本机数据，请检查存储空间并在 iOS 上重试';
+      error = '无法读取本机数据或钥匙串，请解锁并检查存储空间后点按重试';
       update();
     }
   }
@@ -179,7 +179,12 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
   Future<void> change(RowData r, {bool remove = false, String? photo}) async {
     final next = rows.where((a) => a['id'] != r['id']).toList();
     if (!remove) {
-      next.add({...r, 'updated': DateTime.now().microsecondsSinceEpoch});
+      final now = DateTime.now().microsecondsSinceEpoch;
+      next.add({
+        ...r,
+        'updated': now,
+        'order': r['order'] == 0 ? now : r['order'],
+      });
     }
     try {
       if (photo != null) await File(photo).copy(store.image(r['image']).path);
@@ -197,6 +202,39 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       update();
     }
   }
+
+  Future<void> reorderText(int from, int to) => guard(() async {
+    final items = list(0);
+    if (to > from) to--;
+    final pinned = items.where((r) => r['pin']).length;
+    to =
+        from < pinned
+            ? to.clamp(0, pinned - 1)
+            : to.clamp(pinned, items.length - 1);
+    if (from == to) return;
+    final moved = items.removeAt(from);
+    items.insert(to, moved);
+    final next = [
+      ...rows.where((r) => r['kind'] != 0),
+      for (var i = 0; i < items.length; i++)
+        {...items[i], 'order': items.length - i},
+    ];
+    final previous = rows.toList();
+    rows
+      ..clear()
+      ..addAll(next);
+    update();
+    try {
+      await store.commit(next, previous);
+      update();
+    } catch (_) {
+      rows
+        ..clear()
+        ..addAll(previous);
+      update();
+      rethrow;
+    }
+  });
 
   List<RowData> list(int k) {
     final result =
@@ -217,16 +255,22 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       } else if (a['pin'] != b['pin']) {
         return a['pin'] ? -1 : 1;
       }
+      if (k == 0 && a['order'] != b['order']) {
+        return b['order'].compareTo(a['order']);
+      }
       return b['updated'].compareTo(a['updated']);
     });
     return result;
   }
 
-  String birthdayLabel(RowData r) {
+  String birthdayLabel(RowData r, {bool details = false}) {
     final b = dates[r['id']];
     if (b == null) return '未设置生日';
     final days = b.difference(dateOnly(now)).inDays;
-    return "${r['lunar'] ? '农历' : '公历'} ${r['year'] == '' ? '' : "${r['year']}年"}${r['lunar'] && r['leap'] ? '闰' : ''}${r['month']}月${r['day']}日\n${ymd(b)} · ${days == 0 ? '今天生日' : '还有 $days 天'}";
+    final next = "${ymd(b)} · ${days == 0 ? '今天生日' : '还有 $days 天'}";
+    final calendar = r['lunar'] ? '农历' : '公历';
+    if (details && r['year'] != '') return '下次生日（$calendar） $next';
+    return "$calendar ${r['year'] == '' ? '' : "${r['year']}年"}${r['lunar'] && r['leap'] ? '闰' : ''}${r['month']}月${r['day']}日\n$next";
   }
 }
 
@@ -285,6 +329,112 @@ class Home extends StatelessWidget {
   );
   Widget page(ShelfController c, int k) {
     final items = c.list(k);
+    Widget buildItem(BuildContext context, int i) {
+      final r = items[i];
+      return Slidable(
+        key: ValueKey(r['id']),
+        endActionPane: ActionPane(
+          motion: const DrawerMotion(),
+          children: [
+            SlidableAction(
+              onPressed: (_) => c.edit(r),
+              label: '编辑',
+              backgroundColor: Get.theme.colorScheme.primary,
+            ),
+            SlidableAction(
+              onPressed:
+                  (_) => c.guard(() async {
+                    if (await ask('删除${tabs[k]}？', r['name'], '删除')) {
+                      await c.change(r, remove: true);
+                    }
+                  }),
+              label: '删除',
+              backgroundColor: Get.theme.colorScheme.error,
+            ),
+          ],
+        ),
+        child: Card(
+          elevation: 0,
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 6,
+            ),
+            leading:
+                k == 1
+                    ? r['image'] == ''
+                        ? const Icon(Icons.add_photo_alternate_outlined)
+                        : ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.file(
+                            c.store.image(r['image']),
+                            width: 56,
+                            height: 56,
+                            fit: BoxFit.cover,
+                            cacheWidth: 200,
+                            errorBuilder:
+                                (_, __, ___) => const Icon(Icons.broken_image),
+                          ),
+                        )
+                    : null,
+            title: Text(
+              "${r['pin'] ? '📌 ' : ''}${r['name']}",
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  k == 0
+                      ? r['text']
+                      : k == 1
+                      ? r['image'] == ''
+                          ? '原图未备份 · 请补图'
+                          : r['text'] == ''
+                          ? '未识别 · 点按重试'
+                          : "${r['rebuilt'] ? '已重建二维码' : '已保存内容'} · ${r['method']}"
+                      : c.birthdayLabel(r),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (k == 0 && (r['once'] || r['target'] != targets.first))
+                  Text(
+                    [
+                      if (r['once']) '一次性',
+                      if (r['target'] != targets.first) r['target'],
+                    ].join(' · '),
+                    style: TextStyle(color: Get.theme.colorScheme.primary),
+                  ),
+              ],
+            ),
+            trailing:
+                k == 0
+                    ? FilledButton.tonal(
+                      onPressed: () => c.copy(r),
+                      child: const Text('复制'),
+                    )
+                    : k == 1
+                    ? IconButton(
+                      onPressed: () => c.photoMenu(r),
+                      icon: const Icon(Icons.more_horiz),
+                    )
+                    : const Icon(Icons.chevron_right),
+            onTap: () {
+              if (k == 0) {
+                c.edit(r);
+              } else if (k == 1) {
+                c.openPhoto(r);
+              } else {
+                c.details(r);
+              }
+            },
+          ),
+        ),
+      );
+    }
+
     return Column(
       children: [
         if (k == 2)
@@ -333,122 +483,19 @@ class Home extends StatelessWidget {
                               ],
                             ),
                   )
+                  : k == 0
+                  ? ReorderableListView.builder(
+                    key: PageStorageKey(k),
+                    padding: const EdgeInsets.all(12),
+                    itemCount: items.length,
+                    onReorder: c.reorderText,
+                    itemBuilder: buildItem,
+                  )
                   : ListView.builder(
                     key: PageStorageKey(k),
                     padding: const EdgeInsets.all(12),
                     itemCount: items.length,
-                    itemBuilder: (_, i) {
-                      final r = items[i];
-                      return Slidable(
-                        key: ValueKey(r['id']),
-                        endActionPane: ActionPane(
-                          motion: const DrawerMotion(),
-                          children: [
-                            SlidableAction(
-                              onPressed: (_) => c.edit(r),
-                              label: '编辑',
-                              backgroundColor: Get.theme.colorScheme.primary,
-                            ),
-                            SlidableAction(
-                              onPressed:
-                                  (_) => c.guard(() async {
-                                    if (await ask(
-                                      '删除${tabs[k]}？',
-                                      r['name'],
-                                      '删除',
-                                    )) {
-                                      await c.change(r, remove: true);
-                                    }
-                                  }),
-                              label: '删除',
-                              backgroundColor: Get.theme.colorScheme.error,
-                            ),
-                          ],
-                        ),
-                        child: Card(
-                          elevation: 0,
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 6,
-                            ),
-                            leading:
-                                k == 1
-                                    ? ClipRRect(
-                                      borderRadius: BorderRadius.circular(10),
-                                      child: Image.file(
-                                        c.store.image(r['image']),
-                                        width: 56,
-                                        height: 56,
-                                        fit: BoxFit.cover,
-                                        cacheWidth: 200,
-                                        errorBuilder:
-                                            (_, __, ___) =>
-                                                const Icon(Icons.broken_image),
-                                      ),
-                                    )
-                                    : null,
-                            title: Text(
-                              "${r['pin'] ? '📌 ' : ''}${r['name']}",
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            subtitle: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  k == 0
-                                      ? r['text']
-                                      : k == 1
-                                      ? r['text'] == ''
-                                          ? '未识别 · 点按重试'
-                                          : "已保存内容 · ${r['method']}"
-                                      : c.birthdayLabel(r),
-                                  maxLines: 3,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                if (k == 0 &&
-                                    (r['once'] || r['target'] != targets.first))
-                                  Text(
-                                    [
-                                      if (r['once']) '一次性',
-                                      if (r['target'] != targets.first)
-                                        r['target'],
-                                    ].join(' · '),
-                                    style: TextStyle(
-                                      color: Get.theme.colorScheme.primary,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            trailing:
-                                k == 0
-                                    ? FilledButton.tonal(
-                                      onPressed: () => c.copy(r),
-                                      child: const Text('复制'),
-                                    )
-                                    : k == 1
-                                    ? IconButton(
-                                      onPressed: () => c.photoMenu(r),
-                                      icon: const Icon(Icons.more_horiz),
-                                    )
-                                    : const Icon(Icons.chevron_right),
-                            onTap: () {
-                              if (k == 0) {
-                                c.edit(r);
-                              } else if (k == 1) {
-                                c.openPhoto(r);
-                              } else {
-                                c.details(r);
-                              }
-                            },
-                          ),
-                        ),
-                      );
-                    },
+                    itemBuilder: buildItem,
                   ),
         ),
       ],

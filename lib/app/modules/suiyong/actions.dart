@@ -8,6 +8,15 @@ Future<bool> launch(String s) async {
   }
 }
 
+Future<bool> openWebLink(String method, String url) {
+  if (method == '支付宝') {
+    return launch(
+      'alipays://platformapi/startapp?appId=20000067&url=${Uri.encodeComponent(url)}',
+    );
+  }
+  return launch(url);
+}
+
 Future<String> scan(String path) async {
   final codes = await ios.invokeListMethod<String>('scan', path) ?? [];
   if (codes.isEmpty) {
@@ -33,7 +42,11 @@ extension Actions on ShelfController {
           children: [
             Text(r['name'], style: Get.textTheme.headlineSmall),
             const SizedBox(height: 14),
-            Text(birthdayLabel(r)),
+            if (BirthDates.fromRow(r) case final dates?) ...[
+              Text(dates.label),
+              const SizedBox(height: 8),
+            ],
+            Text(birthdayLabel(r, details: true)),
             if (r['birthday'] && r['notify'])
               Text("${clockLabel(r)} · ${nodes.where((n) => r[n]).join('、')}"),
             const SizedBox(height: 16),
@@ -76,6 +89,10 @@ extension Actions on ShelfController {
     await Future.delayed(const Duration(milliseconds: 450));
   });
   Future<void> openPhoto(RowData r) => guard(() async {
+    if (r['text'] == '' && r['image'] == '') {
+      Get.to(() => Editor(row: r));
+      return;
+    }
     if (r['text'] == '') {
       final code = await scan(store.image(r['image']).path);
       if (code != '') {
@@ -84,8 +101,9 @@ extension Actions on ShelfController {
       }
     }
     final method = r['method'];
-    if (webLink(r['text']) && method == '浏览器' && await launch(r['text'])) {
-      return;
+    if (webLink(r['text']) && (method == '浏览器' || method == '支付宝')) {
+      if (await openWebLink(method, r['text'])) return;
+      toast('无法打开$method，请选择其他方式');
     }
     await photoMenu(r, preferred: method);
   });
@@ -95,13 +113,12 @@ extension Actions on ShelfController {
     final isWeb = webLink(s);
     final method = preferred == '微信' || preferred == '支付宝' ? preferred : null;
     final choice = await choose(
-      "${method == null ? '' : '请在$method内从相册识别。'}${s.isEmpty ? '未识别到二维码' : s}\n动态码失效时请重新获取。",
+      "${method == null || (isWeb && method == '支付宝') ? '' : '请在$method内从相册识别。'}${s.isEmpty ? '未识别到二维码' : s}\n动态码失效时请重新获取。",
       [
         if (isWeb) '浏览器',
         if (isWeb || method != null) ...['微信', '支付宝'],
         if (s != '') '复制内容',
-        '查看原图',
-        '保存到相册',
+        if (r['image'] != '') ...[r['rebuilt'] ? '查看二维码' : '查看原图', '保存到相册'],
         '编辑照片',
       ],
     );
@@ -110,7 +127,7 @@ extension Actions on ShelfController {
       Get.to(() => Editor(row: r));
       return;
     }
-    if (choice == '查看原图') {
+    if (choice == '查看原图' || choice == '查看二维码') {
       await Get.to(
         () => Scaffold(
           appBar: AppBar(title: Text(r['name'])),
@@ -132,14 +149,17 @@ extension Actions on ShelfController {
               : '保存失败，请检查相册权限',
         );
       } else {
-        if (choice != '浏览器' &&
-            !await ask('打开$choice', '仅打开应用，请手动从相册识别二维码。', '打开')) {
-          return;
+        if (isWeb && (choice == '支付宝' || choice == '浏览器')) {
+          if (await openWebLink(choice, s)) return;
+        } else {
+          if (choice != '浏览器' &&
+              !await ask('打开$choice', '仅打开应用，请手动从相册识别二维码。', '打开')) {
+            return;
+          }
+          if (await launch(schemes[choice]!)) return;
         }
-        if (!await launch(schemes[choice] ?? s)) {
-          toast('无法打开，请保存图片后从相册扫码');
-          await photoMenu(r);
-        }
+        toast('无法打开，请保存图片后从相册扫码');
+        await photoMenu(r);
       }
     } catch (_) {
       toast('操作失败，请检查系统权限');
@@ -161,7 +181,18 @@ extension Actions on ShelfController {
     padding: const EdgeInsets.all(16),
     children: [
       Text('本机数据', style: Get.textTheme.titleLarge),
-      const Text('备份包含未加密的文案、照片、姓名及生日，请妥善保管。卸载前请先导出。'),
+      ListTile(
+        leading: const Icon(Icons.key),
+        title: Text(store.backupStatus),
+        subtitle: const Text('自动保存文字和二维码内容，不含原图。重装时如钥匙串仍可用，将自动恢复并重新生成二维码。'),
+        onTap:
+            () => guard(() async {
+              await store.backup(rows);
+              update();
+              toast(store.backupStatus);
+            }),
+      ),
+      const Text('手动导出的完整备份含未加密的原图和个人信息，请妥善保管。删除 App 前请先导出。'),
       ListTile(
         leading: const Icon(Icons.ios_share),
         title: const Text('导出完整备份'),
@@ -241,6 +272,8 @@ extension Actions on ShelfController {
               if (date == null) return;
               await ios.invokeMethod('signed', ymd(date));
               signed = date;
+              store.signature = ymd(date);
+              await store.backup(rows);
               await authorize();
             }),
         trailing:
@@ -252,6 +285,8 @@ extension Actions on ShelfController {
                       () => guard(() async {
                         await ios.invokeMethod('signed', '');
                         signed = null;
+                        store.signature = '';
+                        await store.backup(rows);
                         syncReminders();
                       }),
                 ),

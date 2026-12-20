@@ -1,31 +1,98 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
+import 'package:flutter/services.dart';
 import 'data.dart';
 
 class Storage {
-  Storage(this.dir);
+  Storage(this.dir, {this.channel});
   final Directory dir;
   File get index => File('${dir.path}/suiyong.json');
   File image(String id) => File('${dir.path}/$id.jpg');
   Set<String> images(List<RowData> rows) =>
-      rows.where((r) => r['kind'] == 1).map<String>((r) => r['image']).toSet();
+      rows
+          .where((r) => r['kind'] == 1 && r['image'] != '')
+          .map<String>((r) => r['image'])
+          .toSet();
+  final MethodChannel? channel;
+  String signature = '';
+  String backupStatus = '暂无备份';
+  bool backupFailed = false;
+
   Future<List<RowData>> load() async {
-    if (!await index.exists()) return [];
-    final rows = validate(jsonDecode(await index.readAsString()));
-    for (final id in images(rows)) {
-      if (!await image(id).exists()) throw const FormatException();
+    if (await index.exists()) {
+      final doc = jsonDecode(await index.readAsString());
+      final rows = validate(doc);
+      for (final id in images(rows)) {
+        if (!await image(id).exists()) throw const FormatException();
+      }
+      // An explicit clear must win even if the last Keychain write failed.
+      if (rows.isNotEmpty || doc['cleared'] == true || channel == null) {
+        await backup(rows);
+        return rows;
+      }
     }
-    return rows;
+    final bytes = await channel?.invokeMethod<Uint8List>('readBackup');
+    if (bytes == null) return [];
+    final doc = jsonDecode(utf8.decode(gzip.decode(bytes)));
+    final rows = validate(doc);
+    final saved = doc['signature'] as String;
+    final staged = <File>[];
+    try {
+      for (final r in rows.where((r) => r['kind'] == 1)) {
+        r['rebuilt'] = true;
+        r['image'] = '';
+        if (r['text'] == '') continue;
+        final jpg = await channel!.invokeMethod<Uint8List>('makeQR', r['text']);
+        if (jpg == null || jpg.isEmpty) continue;
+        final file = image(r['image'] = newId());
+        staged.add(file);
+        await file.writeAsBytes(jpg, flush: true);
+      }
+      if (signature.isEmpty && saved.isNotEmpty) {
+        await channel!.invokeMethod('signed', saved);
+        signature = saved;
+      }
+      await _saveIndex(rows);
+      backupStatus = '已从钥匙串恢复';
+      return rows;
+    } catch (_) {
+      for (final file in staged) {
+        await discard(file);
+      }
+      rethrow;
+    }
   }
 
-  Future<void> commit(List<RowData> rows, List<RowData> old) async {
+  Future<void> backup(List<RowData> rows) async {
+    if (channel == null) return;
+    try {
+      final json = jsonEncode({
+        'version': 1,
+        'rows': rows,
+        'signature': signature,
+      });
+      final bytes = Uint8List.fromList(gzip.encode(utf8.encode(json)));
+      await channel!.invokeMethod<void>('writeBackup', bytes);
+      backupFailed = false;
+      backupStatus = '已备份到本机钥匙串';
+    } catch (_) {
+      backupFailed = true;
+      backupStatus = '本机已保存，钥匙串备份失败，点按重试';
+    }
+  }
+
+  Future<void> _saveIndex(List<RowData> rows) async {
     final tmp = File('${index.path}.tmp');
     await tmp.writeAsString(
-      jsonEncode({'version': 1, 'rows': rows}),
+      jsonEncode({'version': 1, 'rows': rows, 'cleared': rows.isEmpty}),
       flush: true,
     );
     await tmp.rename(index.path);
+  }
+
+  Future<void> commit(List<RowData> rows, List<RowData> old) async {
+    await _saveIndex(rows);
+    await backup(rows);
     for (final id in images(old).difference(images(rows))) {
       await discard(image(id));
     }
@@ -84,7 +151,9 @@ class Storage {
       }
       if (pos != await input.length()) throw const FormatException();
       for (final r in rows) {
-        if (r['kind'] == 1) r['image'] = staged[r['image']]!;
+        if (r['kind'] == 1 && r['image'] != '') {
+          r['image'] = staged[r['image']]!;
+        }
       }
       if (!await confirm(rows.length)) return false;
       await commit(rows, old);

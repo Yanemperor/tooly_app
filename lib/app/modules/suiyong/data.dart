@@ -18,12 +18,14 @@ RowData fresh(int kind) => {
   'id': newId(),
   'name': '',
   'updated': 0,
+  'order': 0,
   'pin': false,
   'text': '',
   'once': false,
   'target': targets.first,
   'url': '',
   'image': '',
+  'rebuilt': false,
   'method': methods.first,
   'note': '',
   'birthday': false,
@@ -67,7 +69,8 @@ String? invalid(RowData r) {
         return '请填写有效的跳转地址';
       }
     case 1:
-      if (!validId(r['image']) || !methods.contains(r['method'])) {
+      if (!(r['rebuilt'] && r['image'] == '') && !validId(r['image']) ||
+          !methods.contains(r['method'])) {
         return '请选择照片和打开方式';
       }
     case 2:
@@ -107,6 +110,11 @@ List<RowData> validate(dynamic doc) {
   final ids = <String>{};
   final schema = fresh(0);
   return (doc['rows'] as List).map((r) {
+    // Older backups used the edit time as the only sort key.
+    if (r is RowData) r.putIfAbsent('rebuilt', () => false);
+    if (r is RowData && !r.containsKey('order')) {
+      r['order'] = r['updated'];
+    }
     if (r is! RowData ||
         r.length != schema.length ||
         schema.keys.any((k) => r[k].runtimeType != schema[k].runtimeType) ||
@@ -133,6 +141,53 @@ DateTime birthday(RowData r, int year) {
     month.getFirstJulianDay() + min(d, month.getDayCount()) - 1,
   );
   return DateTime.utc(s.getYear(), s.getMonth(), s.getDay());
+}
+
+class BirthDates {
+  final DateTime solar;
+  final Lunar lunar;
+
+  BirthDates.fromSolar(this.solar)
+    : lunar = Solar.fromYmd(solar.year, solar.month, solar.day).getLunar();
+
+  static BirthDates? fromRow(RowData row) {
+    if (!row['birthday'] || row['year'] == '') return null;
+    final y = int.tryParse(row['year']);
+    final m = int.tryParse(row['month']);
+    final d = int.tryParse(row['day']);
+    if (y == null ||
+        y < 1 ||
+        y > DateTime.now().year ||
+        m == null ||
+        m < 1 ||
+        m > 12 ||
+        d == null ||
+        d < 1 ||
+        d > 31) {
+      return null;
+    }
+    if (row['lunar']) {
+      final month = LunarYear.fromYear(y).getMonth(row['leap'] ? -m : m);
+      if (month == null || d > month.getDayCount()) return null;
+      return BirthDates.fromSolar(birthday(row, y));
+    }
+    final date = DateTime.utc(y, m, d);
+    return date.month == m ? BirthDates.fromSolar(date) : null;
+  }
+
+  String get label =>
+      '公历 ${ymd(solar)}\n农历 ${lunar.getYear()}年${lunar.getMonthInChinese()}月${lunar.getDayInChinese()}';
+
+  void apply(RowData row, {required bool useLunar}) {
+    row.addAll({
+      'birthday': true,
+      'lunar': useLunar,
+      'leap': useLunar && lunar.getMonth() < 0,
+      'year': (useLunar ? lunar.getYear() : solar.year).toString(),
+      'month': (useLunar ? lunar.getMonth().abs() : solar.month).toString(),
+      'day': (useLunar ? lunar.getDay() : solar.day).toString(),
+    });
+  }
 }
 
 Iterable<DateTime> upcoming(RowData r, DateTime now) sync* {

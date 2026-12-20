@@ -33,7 +33,13 @@ class _EditorState extends State<Editor> {
   }) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
     child: TextFormField(
-      key: ValueKey(key == 'text' ? revision : key),
+      key: ValueKey(
+        number
+            ? (key, dateRevision)
+            : key == 'text'
+            ? revision
+            : key,
+      ),
       initialValue: r[key],
       minLines: lines,
       maxLines: lines == 1 ? 1 : null,
@@ -44,11 +50,75 @@ class _EditorState extends State<Editor> {
         border: const OutlineInputBorder(),
       ),
       onChanged: (v) {
-        dirty = true;
-        r[key] = v;
+        if (number) {
+          set(key, v);
+        } else {
+          dirty = true;
+          r[key] = v;
+        }
       },
     ),
   );
+  int dateRevision = 0;
+
+  void applyDate(BirthDates dates, bool lunar) {
+    setState(() {
+      dates.apply(r, useLunar: lunar);
+      dateRevision++;
+      dirty = true;
+    });
+  }
+
+  Widget birthPicker() {
+    final dates = BirthDates.fromRow(r);
+    final today = DateTime.now();
+    final initial = dates?.solar;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.calendar_month_outlined),
+      title: const Text('出生年月日（选填）'),
+      subtitle: Text(dates?.label ?? '选择公历日期，自动换算农历生日'),
+      trailing:
+          dates == null
+              ? const Icon(Icons.chevron_right)
+              : IconButton(
+                tooltip: '清除出生日期',
+                icon: const Icon(Icons.clear),
+                onPressed:
+                    () => setState(() {
+                      r.addAll({
+                        'birthday': false,
+                        'year': '',
+                        'month': '',
+                        'day': '',
+                        'leap': false,
+                        'lunar': false,
+                      });
+                      dateRevision++;
+                      dirty = true;
+                    }),
+              ),
+      onTap: () async {
+        final selected = await showDatePicker(
+          context: context,
+          helpText: '选择公历出生日期',
+          initialDate:
+              initial != null &&
+                      initial.year >= 1900 &&
+                      !initial.isAfter(dateOnly(today))
+                  ? DateTime(initial.year, initial.month, initial.day)
+                  : today,
+          initialDatePickerMode: DatePickerMode.year,
+          firstDate: DateTime(1900),
+          lastDate: today,
+        );
+        if (mounted && selected != null) {
+          applyDate(BirthDates.fromSolar(selected), r['lunar']);
+        }
+      },
+    );
+  }
+
   Widget toggle(String key, String title) => SwitchListTile(
     contentPadding: EdgeInsets.zero,
     title: Text(title),
@@ -91,6 +161,7 @@ class _EditorState extends State<Editor> {
       if (photo != null) await discard(File(photo!));
       photo = next;
       set('image', newId());
+      set('rebuilt', false);
       revision++;
       set('text', '');
     }
@@ -167,15 +238,24 @@ class _EditorState extends State<Editor> {
               options('method', '默认打开方式', methods),
             ],
             if (k == 2) ...[
+              birthPicker(),
               toggle('birthday', '设置生日'),
               if (r['birthday']) ...[
+                const Text('选择每年过生日的历法，只记得月日也可以直接填写。'),
                 SegmentedButton<bool>(
                   segments: const [
                     ButtonSegment(value: false, label: Text('公历')),
                     ButtonSegment(value: true, label: Text('农历')),
                   ],
                   selected: {r['lunar']},
-                  onSelectionChanged: (v) => set('lunar', v.first),
+                  onSelectionChanged: (v) {
+                    final dates = BirthDates.fromRow(r);
+                    if (dates == null) {
+                      set('lunar', v.first);
+                    } else {
+                      applyDate(dates, v.first);
+                    }
+                  },
                 ),
                 if (r['lunar']) toggle('leap', '闰月'),
                 input('year', '出生年份（选填）', number: true),

@@ -7,6 +7,48 @@ import 'package:tooly_app/widgets/paged_list.dart';
 import 'package:tooly_app/widgets/al_search_bar.dart';
 
 void main() {
+  testWidgets('点空白和拖动页面收起键盘，输入框切换及按钮点击正常', (t) async {
+    var taps = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        builder: (_, child) => KeyboardDismissal(child: child!),
+        home: Scaffold(
+          body: ListView(
+            children: [
+              const SearchBar(),
+              TextFormField(maxLines: 3),
+              TextButton(onPressed: () => taps++, child: const Text('保存')),
+              const SizedBox(height: 1200),
+            ],
+          ),
+        ),
+      ),
+    );
+    final search = find.byType(SearchBar);
+    final field = find.byType(TextFormField);
+    await t.tap(search);
+    await t.pumpAndSettle();
+    expect(t.testTextInput.isVisible, isTrue);
+    await t.tap(field);
+    await t.pumpAndSettle();
+    expect(t.testTextInput.isVisible, isTrue);
+    await t.tapAt(const Offset(90, 320));
+    await t.pumpAndSettle();
+    expect(t.testTextInput.isVisible, isFalse);
+    await t.tap(search);
+    await t.pumpAndSettle();
+    await t.tap(find.text('保存'));
+    await t.pumpAndSettle();
+    expect(taps, 1);
+    expect(t.testTextInput.isVisible, isFalse);
+    await t.tap(field);
+    await t.pumpAndSettle();
+    expect(t.testTextInput.isVisible, isTrue);
+    await t.drag(search, const Offset(0, -110));
+    await t.pumpAndSettle();
+    expect(t.testTextInput.isVisible, isFalse);
+  });
+
   testWidgets('启动无需网络配置且只有一个导航栈', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       ios,

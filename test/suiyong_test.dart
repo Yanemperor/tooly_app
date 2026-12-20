@@ -30,6 +30,163 @@ class TestShelf extends ShelfController {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('出生日期换算保留闰月、跨年和公历闰日，缺年份时不猜测', () {
+    final r = friend(7, 25);
+    expect(BirthDates.fromRow(r), isNull);
+    r['year'] = '2025';
+    final dates = BirthDates.fromRow(r)!;
+    expect(dates.label, contains('闰六月初一'));
+    dates.apply(r, useLunar: true);
+    expect(r['leap'], true);
+    expect(birthday(r, 2026), DateTime.utc(2026, 7, 14));
+    for (final day in [
+      DateTime.utc(2024, 2, 9),
+      DateTime.utc(2000, 2, 29),
+      DateTime.utc(2025, 7, 25),
+    ]) {
+      BirthDates.fromSolar(day).apply(r, useLunar: true);
+      if (day.year == 2024) expect(r['year'], '2023');
+      final back = BirthDates.fromRow(r)!;
+      expect(back.solar, day);
+      back.apply(r, useLunar: false);
+      expect(r['leap'], false);
+      expect(BirthDates.fromRow(r)!.solar, day);
+    }
+    r.addAll({'year': '2001', 'month': '2', 'day': '29'});
+    expect(BirthDates.fromRow(r), isNull);
+  });
+
+  testWidgets('新增朋友可选择出生日期、切换历法并清除', (t) async {
+    Get.put<ShelfController>(TestShelf());
+    addTearDown(Get.reset);
+    await t.pumpWidget(GetMaterialApp(home: Editor(row: fresh(2))));
+    await t.pumpAndSettle();
+    await t.tap(find.text('出生年月日（选填）'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('OK'));
+    await t.pumpAndSettle();
+    final label = BirthDates.fromSolar(DateTime.now()).label;
+    expect(find.text(label), findsOneWidget);
+    await t.tap(find.text('农历'));
+    await t.pumpAndSettle();
+    expect(find.text(label), findsOneWidget);
+    await t.tap(find.byTooltip('清除出生日期'));
+    await t.pumpAndSettle();
+    expect(find.text(label), findsNothing);
+    expect(find.text('生日提醒'), findsNothing);
+  });
+
+  test('钥匙串不含图片，重装重建二维码，清空后不会恢复旧记录', () async {
+    final dir = await Directory.systemTemp.createTemp();
+    addTearDown(() => dir.delete(recursive: true));
+    final store = Storage(dir, channel: ios)..signature = '2026-12-01';
+    Uint8List? vault;
+    var fail = false;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(ios, (call) async {
+      switch (call.method) {
+        case 'writeBackup':
+          if (fail) throw PlatformException(code: 'locked');
+          vault = call.arguments;
+          return null;
+        case 'readBackup':
+          return vault;
+        case 'makeQR':
+          expect(call.arguments, 'https://example.com/中文');
+          return Uint8List.fromList([1, 2, 3]);
+        case 'signed':
+          return null;
+        default:
+          throw StateError(call.method);
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(ios, null));
+    final id = newId();
+    final rows = [
+      {...fresh(0), 'name': '文字', 'text': '内容', 'order': 8},
+      {
+        ...fresh(1),
+        'name': '码',
+        'image': id,
+        'method': '支付宝',
+        'text': 'https://example.com/中文',
+      },
+      {...fresh(1), 'name': '无内容', 'image': id},
+      friend(1, 2),
+    ];
+    await store.image(id).writeAsBytes(List.filled(100000, 42));
+    await store.commit(rows, []);
+    expect(gzip.decode(vault!).length, lessThan(5000));
+    await store.index.delete();
+    await store.image(id).delete();
+    final restored = Storage(dir, channel: ios);
+    final loaded = await restored.load();
+    expect(restored.signature, '2026-12-01');
+    expect(loaded.first['order'], 8);
+    expect(loaded[1]['method'], '支付宝');
+    expect(await restored.image(loaded[1]['image']).readAsBytes(), [1, 2, 3]);
+    expect(loaded[2]['image'], '');
+    expect(loaded.last['birthday'], true);
+    expect(await restored.load(), loaded);
+    fail = true;
+    await restored.commit([], loaded);
+    expect(restored.backupFailed, isTrue);
+    expect(await restored.load(), isEmpty);
+    fail = false;
+    expect(await restored.load(), isEmpty);
+    await restored.index.delete();
+    expect(await restored.load(), isEmpty);
+  });
+
+  testWidgets('长按文案拖动后编辑并重新加载，保留顺序', (t) async {
+    final c = Get.put<ShelfController>(TestShelf());
+    addTearDown(Get.reset);
+    await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpAndSettle();
+    for (final name in ['甲', '乙', '丙']) {
+      await c.change({...fresh(0), 'name': name, 'text': '内容'});
+      await t.pump(const Duration(milliseconds: 10));
+    }
+    final distance =
+        t.getCenter(find.text('甲')).dy - t.getCenter(find.text('丙')).dy;
+    final drag = await t.startGesture(t.getCenter(find.text('丙')));
+    await t.pump(const Duration(milliseconds: 600));
+    for (var step = 0; step < 12; step++) {
+      await drag.moveBy(Offset(0, distance / 12));
+      await t.pump(const Duration(milliseconds: 30));
+    }
+    await t.pumpAndSettle();
+    await drag.up();
+    await t.pumpAndSettle();
+    expect(c.list(0).map((r) => r['name']), ['乙', '甲', '丙']);
+    await c.change({...c.list(0).last, 'text': '修改'});
+    final restored =
+        ShelfController()
+          ..rows.addAll(
+            validate({'version': 1, 'rows': (c.store as Memory).saved}),
+          );
+    expect(restored.list(0).map((r) => r['name']), ['乙', '甲', '丙']);
+  });
+
+  testWidgets('支付宝直接接收完整二维码网址', (t) async {
+    final c = TestShelf()..store = Memory();
+    final calls = <MethodCall>[];
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(ios, (
+      call,
+    ) async {
+      calls.add(call);
+      return true;
+    });
+    const link = 'https://example.com/停车?a=1&b=x+y%2Fz#入口';
+    await c.openPhoto({...fresh(1), 'method': '支付宝', 'text': link});
+    expect(calls.single.method, 'open');
+    final uri = Uri.parse(calls.single.arguments);
+    expect(uri.scheme, 'alipays');
+    expect(uri.queryParameters, {'appId': '20000067', 'url': link});
+  });
+
   test('续签估算与生日共用调度，过期不补发', () {
     final signed = DateTime(2026, 12, 28);
     final schedule = reminders(

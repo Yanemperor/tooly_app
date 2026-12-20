@@ -1,4 +1,6 @@
+import CoreImage
 import Flutter
+import Security
 import UniformTypeIdentifiers
 import Photos
 import PhotosUI
@@ -53,10 +55,121 @@ class AppDelegate: FlutterAppDelegate, UIImagePickerControllerDelegate,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) { completionHandler([.banner, .list, .sound]) }
 
+  private func qrImage(_ text: String) -> Data? {
+    guard !text.isEmpty, text.utf8.count <= 2953,
+      let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+    filter.setValue(Data(text.utf8), forKey: "inputMessage")
+    filter.setValue("L", forKey: "inputCorrectionLevel")
+    guard let code = filter.outputImage else { return nil }
+    let bounds = code.extent.insetBy(dx: -4, dy: -4)
+    let padded = code.composited(over: CIImage(color: .white).cropped(to: bounds))
+    let scale = max(4, floor(800 / bounds.width))
+    let scaled = padded.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    guard let image = CIContext().createCGImage(scaled, from: scaled.extent) else { return nil }
+    return UIImage(cgImage: image).jpegData(compressionQuality: 1)
+  }
+
+  private let vaultQueue = DispatchQueue(label: "suiyong.keychain")
+
+  private static func vaultQuery(_ account: String) -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "suiyong") + ".backup.v1",
+      kSecAttrAccount as String: account,
+    ]
+  }
+
+  private func readItem(_ account: String) throws -> Data? {
+    var query = Self.vaultQuery(account)
+    query[kSecReturnData as String] = true
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let data = item as? Data else {
+      throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+    }
+    return data
+  }
+
+  private func writeItem(_ account: String, _ data: Data) throws {
+    let query = Self.vaultQuery(account)
+    let attrs: [String: Any] = [
+      kSecValueData as String: data,
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+    ]
+    var status = SecItemAdd(query.merging(attrs) { _, new in new } as CFDictionary, nil)
+    if status == errSecDuplicateItem {
+      status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+    }
+    guard status == errSecSuccess else {
+      throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+    }
+  }
+
+  private struct Snapshot: Codable {
+    let id: UUID
+    let count: Int
+    func key(_ index: Int) -> String { "\(id.uuidString).\(index)" }
+    func remove(_ limit: Int) {
+      for i in 0..<limit {
+        SecItemDelete(AppDelegate.vaultQuery(key(i)) as CFDictionary)
+      }
+    }
+  }
+
+  // Publish the new generation only after every chunk has been saved.
+  private func snapshot(_ replacement: Data?) throws -> Data? {
+    let old = try readItem("current").map { try JSONDecoder().decode(Snapshot.self, from: $0) }
+    guard let data = replacement else {
+      guard let old else { return nil }
+      var bytes = Data()
+      for i in 0..<old.count {
+        guard let chunk = try readItem(old.key(i)) else { throw CocoaError(.fileReadCorruptFile) }
+        bytes.append(chunk)
+      }
+      return bytes
+    }
+    let size = 32 * 1024
+    let next = Snapshot(id: UUID(), count: (data.count + size - 1) / size)
+    var written = 0
+    do {
+      for i in 0..<next.count {
+        let start = i * size
+        try writeItem(next.key(i), data.subdata(in: start..<min(start + size, data.count)))
+        written += 1
+      }
+      try writeItem("current", JSONEncoder().encode(next))
+    } catch {
+      next.remove(written)
+      throw error
+    }
+    if let old { old.remove(old.count) }
+    return nil
+  }
+
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let path = call.arguments as? String ?? ""
     let url = URL(fileURLWithPath: path)
     switch call.method {
+    case "makeQR":
+      vaultQueue.async {
+        let data = self.qrImage(path)
+        DispatchQueue.main.async { result(data.map { FlutterStandardTypedData(bytes: $0) }) }
+      }
+    case "readBackup", "writeBackup":
+      let bytes = (call.arguments as? FlutterStandardTypedData)?.data
+      guard call.method == "readBackup" || bytes?.isEmpty == false else {
+        result(failure("备份内容为空"))
+        return
+      }
+      vaultQueue.async {
+        do {
+          let output = try self.snapshot(bytes)
+          DispatchQueue.main.async { result(output.map { FlutterStandardTypedData(bytes: $0) }) }
+        } catch {
+          DispatchQueue.main.async { result(self.failure("无法读写钥匙串")) }
+        }
+      }
     case "directory":
       do {
         result(

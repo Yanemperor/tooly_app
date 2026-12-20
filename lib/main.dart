@@ -20,6 +20,7 @@ class MyApp extends StatelessWidget {
       builder:
           (_, __) => GetMaterialApp(
             title: '随用',
+            builder: (_, child) => KeyboardDismissal(child: child!),
             locale: const Locale('zh', 'CN'),
             supportedLocales: const [Locale('zh', 'CN')],
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -34,4 +35,35 @@ class MyApp extends StatelessWidget {
           ),
     );
   }
+}
+
+class KeyboardDismissal extends StatelessWidget {
+  const KeyboardDismissal({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Actions(
+    actions: {
+      EditableTextTapOutsideIntent:
+          CallbackAction<EditableTextTapOutsideIntent>(
+            onInvoke: (intent) {
+              intent.focusNode.unfocus();
+              return null;
+            },
+          ),
+    },
+    child: NotificationListener<ScrollStartNotification>(
+      onNotification: (event) {
+        // Ignore automatic scrolling and scrolling inside a multiline field.
+        if (event.dragDetails != null &&
+            event.context?.findAncestorWidgetOfExactType<EditableText>() ==
+                null) {
+          FocusManager.instance.primaryFocus?.unfocus();
+        }
+        return false;
+      },
+      child: child,
+    ),
+  );
 }
