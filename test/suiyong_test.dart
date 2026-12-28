@@ -223,10 +223,94 @@ void main() {
     expect(find.text('间隔 05:00:00'), findsOneWidget);
   });
 
+  testWidgets('首页按列表顺序显示四个标题，复制与打开列表互不干扰', (t) async {
+    t.view.physicalSize = const Size(320, 640);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final c = Get.put<ShelfController>(TestShelf());
+    addTearDown(Get.reset);
+    for (final kind in [0, 1]) {
+      for (var i = 0; i < 5; i++) {
+        c.rows.add({
+          ...fresh(kind),
+          'name': '${tabs[kind]}$i',
+          'text': '正文$kind$i',
+          'updated': i,
+          'pin': i == 0,
+        });
+      }
+    }
+    String? copied;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+        return null;
+      },
+    );
+    await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpAndSettle();
+    expect(find.byType(NavigationDestination), findsNWidgets(3));
+    expect(find.widgetWithText(NavigationDestination, '文案'), findsNothing);
+    expect(find.text('朋友'), findsNothing);
+    expect(find.textContaining('正文'), findsNothing);
+    expect(find.text('复制'), findsNWidgets(4));
+    for (final label in ['文案', '照片']) {
+      expect(find.text('${label}1'), findsNothing);
+      expect(
+        t.getCenter(find.text('${label}0')).dy,
+        t.getCenter(find.text('${label}2')).dy,
+      );
+    }
+    await t.tap(find.text('复制').first);
+    await t.pumpAndSettle();
+    expect(copied, '正文00');
+    await t.tap(find.text('照片0'));
+    await t.pumpAndSettle();
+    expect(find.text('照片1'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.tap(find.text('文案0'));
+    await t.pumpAndSettle();
+    expect(find.text('正文00'), findsOneWidget);
+    expect(copied, '正文00');
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('照片0'), findsOneWidget);
+    await t.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('功能页包含全部入口，朋友搜索返回后可重新进入', (t) async {
+    final c = Get.put<ShelfController>(TestShelf());
+    addTearDown(Get.reset);
+    c.rows.add({...fresh(2), 'name': '小李'});
+    await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpAndSettle();
+    await t.tap(find.text('功能'));
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, '设置'), findsNothing);
+    expect(find.widgetWithText(NavigationDestination, '设置'), findsOneWidget);
+    for (final title in ['文案', '照片', '朋友', '记录']) {
+      expect(find.widgetWithText(ListTile, title), findsOneWidget);
+    }
+    await t.tap(find.text('朋友'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(SearchBar), '小王');
+    await t.pumpAndSettle();
+    expect(find.text('没有匹配的朋友'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.tap(find.text('朋友'));
+    await t.pumpAndSettle();
+    expect(find.text('小李'), findsOneWidget);
+  });
+
   testWidgets('记录入口打开喂奶页，每次点击新增一条，相邻记录之间显示间隔', (t) async {
     final c = Get.put<ShelfController>(TestShelf());
     addTearDown(Get.reset);
     await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpAndSettle();
+    await t.tap(find.text('功能'));
     await t.pumpAndSettle();
     await t.tap(find.text('记录'));
     await t.pumpAndSettle();
@@ -250,7 +334,9 @@ void main() {
     }
     await t.pageBack();
     await t.pumpAndSettle();
-    await t.tap(find.text('设置'));
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(NavigationDestination, '设置'));
     await t.pumpAndSettle();
     expect(find.text('本机数据'), findsOneWidget);
   });
@@ -368,6 +454,8 @@ void main() {
     final c = Get.put<ShelfController>(TestShelf());
     addTearDown(Get.reset);
     await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpAndSettle();
+    await t.tap(find.text('文案'));
     await t.pumpAndSettle();
     for (final name in ['甲', '乙', '丙']) {
       await c.change({...fresh(0), 'name': name, 'text': '内容'});

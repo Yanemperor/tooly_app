@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:flutter/cupertino.dart' show CupertinoDatePicker, CupertinoPicker;
+import 'package:flutter/cupertino.dart'
+    show CupertinoDatePicker, CupertinoPicker;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +12,17 @@ import 'storage.dart';
 part 'editor.dart';
 part 'actions.dart';
 part 'feeding.dart';
+part 'dashboard.dart';
+
+enum _Tab {
+  home('首页', Icons.home_outlined),
+  features('功能', Icons.grid_view_rounded),
+  settings('设置', Icons.settings_outlined);
+
+  const _Tab(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
 
 const ios = MethodChannel('suiyong');
 const icons = [
@@ -18,7 +30,6 @@ const icons = [
   Icons.photo_library_outlined,
   Icons.cake_outlined,
   Icons.history_rounded,
-  Icons.settings_outlined,
 ];
 void toast(String msg) {
   final context = Get.context;
@@ -68,7 +79,20 @@ Future<String?> choose(String title, List<String> items) =>
 class ShelfController extends GetxController with WidgetsBindingObserver {
   late Storage store;
   final rows = <RowData>[];
-  int tab = 0, count = 0;
+  _Tab _tab = _Tab.home;
+  int count = 0;
+
+  void _select(_Tab tab) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    _tab = tab;
+    update();
+  }
+
+  void _open(int kind) {
+    if (kind == 2) search = '';
+    Get.to(() => _FeaturePage(kind), routeName: '/feature/$kind');
+  }
+
   String search = '', status = '读取中', version = '', error = '';
   bool ready = false, busy = false, limited = false;
   DateTime? signed;
@@ -146,11 +170,10 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       if (!isClosed) update();
       final id = await ios.invokeMethod<String>('tap');
       if (id == "signature") {
-        tab = tabs.length - 1;
-        update();
+        _select(_Tab.settings);
       } else if (id != null && !isClosed) {
-        tab = 2;
-        update();
+        _select(_Tab.features);
+        _open(2);
         final r = rows.firstWhereOrNull((r) => r['kind'] == 2 && r['id'] == id);
         if (r != null) await details(r);
       }
@@ -297,17 +320,9 @@ class Home extends StatelessWidget {
           appBar: AppBar(
             centerTitle: false,
             title: Text(
-              tabs[c.tab],
+              c._tab.label,
               style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
             ),
-            actions: [
-              if (c.ready && c.tab < 3)
-                IconButton(
-                  tooltip: '新增',
-                  icon: const Icon(Icons.add_circle_outline),
-                  onPressed: () => c.edit(fresh(c.tab)),
-                ),
-            ],
           ),
           body:
               !c.ready
@@ -320,29 +335,54 @@ class Home extends StatelessWidget {
                               child: Text(c.error),
                             ),
                   )
-                  : IndexedStack(
-                    index: c.tab,
-                    children: [
-                      for (int k = 0; k < 3; k++) page(c, k),
-                      const RecordsTab(),
-                      c.settings(),
-                    ],
-                  ),
+                  : switch (c._tab) {
+                    _Tab.home => _Dashboard(c),
+                    _Tab.features => _Features(c),
+                    _Tab.settings => c.settings(),
+                  },
           bottomNavigationBar: NavigationBar(
-            selectedIndex: c.tab,
-            onDestinationSelected: (i) {
-              FocusScope.of(context).unfocus();
-              c.tab = i;
-              c.update();
-            },
+            selectedIndex: c._tab.index,
+            onDestinationSelected: (i) => c._select(_Tab.values[i]),
             destinations: [
-              for (int i = 0; i < tabs.length; i++)
-                NavigationDestination(icon: Icon(icons[i]), label: tabs[i]),
+              for (final tab in _Tab.values)
+                NavigationDestination(icon: Icon(tab.icon), label: tab.label),
             ],
           ),
         ),
   );
-  Widget page(ShelfController c, int k) {
+}
+
+class _FeaturePage extends StatelessWidget {
+  const _FeaturePage(this.kind);
+  final int kind;
+
+  @override
+  Widget build(BuildContext context) => GetBuilder<ShelfController>(
+    builder:
+        (c) => Scaffold(
+          appBar: AppBar(
+            title: Text(tabs[kind]),
+            actions: [
+              if (kind < 3)
+                IconButton(
+                  tooltip: '新增',
+                  icon: const Icon(Icons.add_circle_outline),
+                  onPressed: () => c.edit(fresh(kind)),
+                ),
+            ],
+          ),
+          body: kind == feedingKind ? const RecordsTab() : _ItemList(c, kind),
+        ),
+  );
+}
+
+class _ItemList extends StatelessWidget {
+  const _ItemList(this.c, this.k);
+  final ShelfController c;
+  final int k;
+
+  @override
+  Widget build(BuildContext context) {
     final items = c.list(k);
     Widget buildItem(BuildContext context, int i) {
       final r = items[i];

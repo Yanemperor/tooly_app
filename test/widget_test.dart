@@ -56,7 +56,7 @@ void main() {
     );
     await tester.pumpWidget(const MyApp());
     await tester.pumpAndSettle();
-    expect(find.text('文案'), findsNWidgets(2));
+    expect(find.text('首页'), findsNWidgets(2));
     expect(find.textContaining('无法读取'), findsOneWidget);
     expect(find.byType(Navigator), findsOneWidget);
   });

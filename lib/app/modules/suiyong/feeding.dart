@@ -6,17 +6,22 @@ class RecordsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListView(
     padding: const EdgeInsets.all(16),
-    children: [
-      Card.filled(
-        clipBehavior: Clip.antiAlias,
-        child: ListTile(
-          leading: const Icon(Icons.child_care_rounded),
-          title: const Text('喂奶记录'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Get.to(() => const FeedingPage()),
-        ),
-      ),
-    ],
+    children: const [FeedingEntry()],
+  );
+}
+
+class FeedingEntry extends StatelessWidget {
+  const FeedingEntry({super.key});
+
+  @override
+  Widget build(BuildContext context) => Card.filled(
+    clipBehavior: Clip.antiAlias,
+    child: ListTile(
+      leading: const Icon(Icons.child_care_rounded),
+      title: const Text('喂奶记录'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => Get.to(() => const FeedingPage()),
+    ),
   );
 }
 
