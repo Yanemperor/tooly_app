@@ -31,6 +31,230 @@ class TestShelf extends ShelfController {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('喂奶记录本地重载后保留时间，间隔可超过一天', () async {
+    final dir = await Directory.systemTemp.createTemp();
+    addTearDown(() => dir.delete(recursive: true));
+    final start = DateTime(2026, 12, 24, 23, 59, 58);
+    final c = TestShelf()..store = Storage(dir);
+    for (final time in [
+      start,
+      start.add(const Duration(hours: 25, minutes: 2, seconds: 3)),
+    ]) {
+      c.rows.add({
+        ...fresh(feedingKind),
+        'name': '喂奶',
+        'updated': time.microsecondsSinceEpoch,
+      });
+    }
+    c.rows.first.remove('milkMl');
+    c.rows.last['milkMl'] = 40;
+    await c.store.commit(c.rows, []);
+    final restored = TestShelf()..rows.addAll(await Storage(dir).load());
+    final rows = restored.list(feedingKind);
+    expect(rows.last['milkMl'], 30);
+    expect(rows.first['milkMl'], 40);
+    expect(rows.last['updated'], start.microsecondsSinceEpoch);
+    expect(
+      feedingInterval(
+        Duration(microseconds: rows.first['updated'] - rows.last['updated']),
+      ),
+      '25:02:03',
+    );
+  });
+
+  testWidgets('奶量滚轮每格 10 ml，触发轻震，新增继承且独立保存', (t) async {
+    final c = Get.put<ShelfController>(TestShelf());
+    addTearDown(Get.reset);
+    final feedback = <dynamic>[];
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'HapticFeedback.vibrate') {
+          feedback.add(call.arguments);
+        }
+        return null;
+      },
+    );
+    await t.pumpWidget(const GetMaterialApp(home: FeedingPage()));
+    await t.pumpAndSettle();
+    Future<void> add() async {
+      await t.tap(find.text('新增记录'));
+      await t.pumpAndSettle();
+    }
+
+    await add();
+    expect(c.rows.single['milkMl'], 30);
+    final stamp = c.rows.single['updated'];
+    final wheels = find.byType(ListWheelScrollView);
+    await t.timedDrag(
+      wheels.first,
+      const Offset(0, -44),
+      const Duration(milliseconds: 600),
+    );
+    await t.pumpAndSettle();
+    expect(feedback, ['HapticFeedbackType.selectionClick']);
+    await add();
+    expect(c.list(feedingKind).map((r) => r['milkMl']), [40, 40]);
+    await t.timedDrag(
+      wheels.last,
+      const Offset(0, 44),
+      const Duration(milliseconds: 600),
+    );
+    await t.pumpAndSettle();
+    await t.pump(const Duration(milliseconds: 250));
+    expect(c.list(feedingKind).map((r) => r['milkMl']), [40, 30]);
+    expect(c.list(feedingKind).last['updated'], stamp);
+    expect((c.store as Memory).saved.first['milkMl'], 30);
+    expect(feedback, List.filled(2, 'HapticFeedbackType.selectionClick'));
+    await add();
+    expect(c.list(feedingKind).first['milkMl'], 40);
+  }, variant: TargetPlatformVariant.mobile());
+
+  testWidgets('在奶量滚轮左侧上下滑动只滚动列表，不修改奶量', (t) async {
+    final c = Get.put<ShelfController>(TestShelf());
+    addTearDown(Get.reset);
+    for (var i = 0; i < 8; i++) {
+      c.rows.add({
+        ...fresh(feedingKind),
+        'name': '喂奶',
+        'updated': DateTime(2026, 12, 27, 12 - i).microsecondsSinceEpoch,
+      });
+    }
+    await t.pumpWidget(const GetMaterialApp(home: FeedingPage()));
+    await t.pumpAndSettle();
+    final unit = t.getRect(find.text('ml').at(1));
+    final clock = find.text('11:00:00');
+    final before = t.getCenter(clock).dy;
+    await t.timedDragFrom(
+      Offset(unit.right - 90, unit.center.dy),
+      const Offset(0, -80),
+      const Duration(milliseconds: 500),
+    );
+    await t.pumpAndSettle();
+    await t.pump(const Duration(milliseconds: 250));
+    expect(t.getCenter(clock).dy, lessThan(before));
+    expect(c.rows.every((r) => r['milkMl'] == 30), isTrue);
+  });
+
+  testWidgets('跨天调整日期、小时和分钟，取消保留原值，完成后按新时间排序并刷新间隔', (t) async {
+    final c = Get.put<ShelfController>(TestShelf());
+    addTearDown(Get.reset);
+    final original = DateTime(2026, 12, 27, 11, 24, 37);
+    for (final time in [original, DateTime(2026, 12, 27, 11, 26)]) {
+      c.rows.add({
+        ...fresh(feedingKind),
+        'name': '喂奶',
+        'updated': time.microsecondsSinceEpoch,
+        'milkMl': time == original ? 80 : 30,
+      });
+    }
+    await t.pumpWidget(const GetMaterialApp(home: FeedingPage()));
+    await t.pumpAndSettle();
+    Future<void> adjust() async {
+      await t.drag(find.text('11:24:37'), const Offset(-380, 0));
+      await t.pumpAndSettle();
+      expect(
+        t.getCenter(find.text('删除')).dx,
+        lessThan(t.getCenter(find.text('调整时间')).dx),
+      );
+      await t.tap(find.text('调整时间'));
+      await t.pumpAndSettle();
+      final wheel = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(ListWheelScrollView),
+      );
+      expect(wheel, findsNWidgets(3));
+      for (var i = 0; i < 3; i++) {
+        await t.timedDrag(
+          wheel.at(i),
+          const Offset(0, -46),
+          const Duration(milliseconds: 600),
+        );
+        await t.pumpAndSettle();
+      }
+    }
+
+    await adjust();
+    await t.tap(find.text('取消'));
+    await t.pumpAndSettle();
+    expect(find.text('间隔 00:01:23'), findsOneWidget);
+    await adjust();
+    await t.tap(find.text('完成'));
+    await t.pumpAndSettle();
+    expect(find.text('12:30:00'), findsOneWidget);
+    expect(find.text('间隔 25:04:00'), findsOneWidget);
+    expect(c.list(feedingKind).first['milkMl'], 80);
+    expect(
+      (c.store as Memory).saved.first['updated'],
+      DateTime(2026, 12, 28, 12, 30).microsecondsSinceEpoch,
+    );
+  });
+
+  testWidgets('喂奶记录左滑删除需确认，取消保留，确认后重新计算间隔', (t) async {
+    final c = Get.put<ShelfController>(TestShelf());
+    addTearDown(Get.reset);
+    for (final hour in [9, 11, 14]) {
+      c.rows.add({
+        ...fresh(feedingKind),
+        'name': '喂奶',
+        'updated': DateTime(2026, 12, 27, hour).microsecondsSinceEpoch,
+      });
+    }
+    await t.pumpWidget(const GetMaterialApp(home: FeedingPage()));
+    await t.pumpAndSettle();
+    Future<void> swipeAndDelete() async {
+      await t.drag(find.text('11:00:00'), const Offset(-300, 0));
+      await t.pumpAndSettle();
+      await t.tap(find.text('删除'));
+      await t.pumpAndSettle();
+      expect(find.text('2026-12-27 11:00:00'), findsOneWidget);
+      expect(c.rows, hasLength(3));
+    }
+
+    await swipeAndDelete();
+    await t.tap(find.text('取消'));
+    await t.pumpAndSettle();
+    expect(c.rows, hasLength(3));
+    await swipeAndDelete();
+    await t.tap(find.widgetWithText(FilledButton, '删除'));
+    await t.pumpAndSettle();
+    expect((c.store as Memory).saved, hasLength(2));
+    expect(find.text('11:00:00'), findsNothing);
+    expect(find.text('间隔 05:00:00'), findsOneWidget);
+  });
+
+  testWidgets('记录入口打开喂奶页，每次点击新增一条，相邻记录之间显示间隔', (t) async {
+    final c = Get.put<ShelfController>(TestShelf());
+    addTearDown(Get.reset);
+    await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpAndSettle();
+    await t.tap(find.text('记录'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('喂奶记录'));
+    await t.pumpAndSettle();
+    expect(find.text('暂无喂奶记录'), findsOneWidget);
+    final before = DateTime.now().microsecondsSinceEpoch;
+    for (var i = 1; i <= 3; i++) {
+      await t.tap(find.text('新增记录'));
+      await t.pumpAndSettle();
+      final saved = (c.store as Memory).saved;
+      expect(saved, hasLength(i));
+      expect(
+        saved.last['updated'],
+        inInclusiveRange(before, DateTime.now().microsecondsSinceEpoch),
+      );
+      expect(
+        find.textContaining(RegExp(r'^间隔 [0-9]{2}:[0-9]{2}:[0-9]{2}$')),
+        findsNWidgets(i - 1),
+      );
+    }
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.tap(find.text('设置'));
+    await t.pumpAndSettle();
+    expect(find.text('本机数据'), findsOneWidget);
+  });
+
   test('出生日期换算保留闰月、跨年和公历闰日，缺年份时不猜测', () {
     final r = friend(7, 25);
     expect(BirthDates.fromRow(r), isNull);

@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/cupertino.dart' show CupertinoDatePicker, CupertinoPicker;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -8,12 +10,14 @@ import 'data.dart';
 import 'storage.dart';
 part 'editor.dart';
 part 'actions.dart';
+part 'feeding.dart';
 
 const ios = MethodChannel('suiyong');
 const icons = [
   Icons.notes_rounded,
   Icons.photo_library_outlined,
   Icons.cake_outlined,
+  Icons.history_rounded,
   Icons.settings_outlined,
 ];
 void toast(String msg) {
@@ -142,7 +146,7 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       if (!isClosed) update();
       final id = await ios.invokeMethod<String>('tap');
       if (id == "signature") {
-        tab = 3;
+        tab = tabs.length - 1;
         update();
       } else if (id != null && !isClosed) {
         tab = 2;
@@ -162,8 +166,17 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
     }
   }
 
-  Future<void> guard(Future<void> Function() action) async {
-    if (busy) return;
+  Completer<void>? _activeAction;
+
+  Future<void> guard(
+    Future<void> Function() action, {
+    bool wait = false,
+  }) async {
+    while (busy) {
+      if (!wait) return;
+      await _activeAction!.future;
+    }
+    _activeAction = Completer<void>();
     busy = true;
     try {
       await action();
@@ -173,6 +186,7 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       toast('操作失败，请检查文件格式和可用空间');
     } finally {
       busy = false;
+      _activeAction!.complete();
     }
   }
 
@@ -310,6 +324,7 @@ class Home extends StatelessWidget {
                     index: c.tab,
                     children: [
                       for (int k = 0; k < 3; k++) page(c, k),
+                      const RecordsTab(),
                       c.settings(),
                     ],
                   ),
@@ -321,7 +336,7 @@ class Home extends StatelessWidget {
               c.update();
             },
             destinations: [
-              for (int i = 0; i < 4; i++)
+              for (int i = 0; i < tabs.length; i++)
                 NavigationDestination(icon: Icon(icons[i]), label: tabs[i]),
             ],
           ),
