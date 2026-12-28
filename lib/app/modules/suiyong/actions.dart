@@ -180,10 +180,31 @@ extension Actions on ShelfController {
     syncReminders();
   }
 
+  Widget _systemLabel(String label) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+    child: Text(
+      label,
+      style: Get.textTheme.labelLarge?.copyWith(
+        color: Get.theme.colorScheme.onSurfaceVariant,
+      ),
+    ),
+  );
+
   Widget settings() => ListView(
     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
     children: [
-      const _Heading('本机数据'),
+      const _Heading('功能设置'),
+      _Panel([
+        ListTile(
+          leading: const Icon(Icons.child_care_rounded),
+          title: const Text('喂奶设置'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Get.to(() => const _FeedingSettingsPage()),
+        ),
+      ]),
+      const SizedBox(height: 12),
+      const _Heading('系统设置'),
+      _systemLabel('本机数据'),
       _Panel([
         ListTile(
           leading: const Icon(Icons.key_outlined),
@@ -249,7 +270,7 @@ extension Actions on ShelfController {
           style: Get.textTheme.bodySmall,
         ),
       ),
-      const _Heading('提醒'),
+      _systemLabel('提醒'),
       _Panel([
         ListTile(
           leading: const Icon(Icons.notifications_none_rounded),

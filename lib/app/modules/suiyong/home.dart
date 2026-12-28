@@ -12,6 +12,7 @@ import 'storage.dart';
 part 'editor.dart';
 part 'actions.dart';
 part 'feeding.dart';
+part 'feeding_settings.dart';
 part 'feeding_history.dart';
 part 'dashboard.dart';
 
@@ -97,6 +98,8 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
   String search = '', status = '读取中', version = '', error = '';
   bool ready = false, busy = false, limited = false;
   DateTime? signed;
+  DateTime? feedingSince;
+  int feedingMinutes = 180;
   DateTime now = DateTime.now();
   Timer? timer;
   Map<String, DateTime> dates = {};
@@ -116,6 +119,15 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       );
       version = await ios.invokeMethod<String>('version') ?? '';
       store.signature = await ios.invokeMethod<String>("signature") ?? "";
+      final prefs = await ios.invokeMapMethod<String, dynamic>(
+        'feedingSettings',
+      );
+      final since = prefs?['since'] as int? ?? 0;
+      feedingSince =
+          since > 0 ? DateTime.fromMillisecondsSinceEpoch(since) : null;
+      if (_intervals.containsKey(prefs?['minutes'])) {
+        feedingMinutes = prefs!['minutes'];
+      }
       rows.addAll(await store.load());
       signed = DateTime.tryParse(store.signature);
       ready = true;
@@ -146,7 +158,7 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
   bool syncing = false, again = false;
   void syncReminders() async {
     if (!ready || isClosed) return;
-    now = DateTime.now();
+    now = currentTime;
     dates = {
       for (final r in rows)
         if (r['kind'] == 2 && r['birthday']) r['id']: upcoming(r, now).first,
@@ -158,7 +170,10 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
     }
     syncing = true;
     try {
-      final all = reminders(rows, now, signed: signed);
+      final all = [
+        ...feedingReminders(now),
+        ...reminders(rows, now, signed: signed),
+      ];
       limited = all.length > 64;
       final info =
           (await ios.invokeMapMethod<String, dynamic>(
@@ -170,7 +185,9 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       if (status == '已授权' && count != all.take(64).length) status = '部分调度失败';
       if (!isClosed) update();
       final id = await ios.invokeMethod<String>('tap');
-      if (id == "signature") {
+      if (id != null && id.startsWith('feeding.') && !isClosed) {
+        Get.to(() => const FeedingPage());
+      } else if (id == "signature") {
         _select(_Tab.settings);
       } else if (id != null && !isClosed) {
         _select(_Tab.features);
@@ -236,7 +253,7 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
     rows
       ..clear()
       ..addAll(next);
-    if (r['kind'] == 2) {
+    if (r['kind'] == 2 || (r['kind'] == feedingKind && feedingSince != null)) {
       syncReminders();
     } else {
       update();
@@ -525,7 +542,7 @@ class _ItemList extends StatelessWidget {
               },
             ),
           ),
-        if (k == 2 && c.limited) const Text('仅安排最近 64 条提醒，请定期打开随用刷新'),
+        if (k == 2 && c.limited) const Text('提醒总数已达 64 条，请定期打开随用刷新'),
         Expanded(
           child:
               items.isEmpty

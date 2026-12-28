@@ -68,7 +68,11 @@ class _FeedingPageState extends State<FeedingPage> {
         c.rows
           ..clear()
           ..addAll(next);
-        c.update();
+        if (time != null && c.feedingSince != null) {
+          c.syncReminders();
+        } else {
+          c.update();
+        }
       }, wait: true);
 
   Future<void> editMilk(ShelfController c, RowData record) async {

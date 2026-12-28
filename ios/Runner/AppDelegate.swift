@@ -182,6 +182,11 @@ class AppDelegate: FlutterAppDelegate, UIImagePickerControllerDelegate,
             create: true
           ).path)
       } catch { result(failure("无法访问本机存储")) }
+    case "feedingSettings":
+      if let values = call.arguments as? [String: Any] {
+        UserDefaults.standard.set(values, forKey: "feedingSettings")
+      }
+      result(UserDefaults.standard.dictionary(forKey: "feedingSettings"))
     case "signature": result(UserDefaults.standard.string(forKey: "signed"))
     case "signed":
       UserDefaults.standard.set(path, forKey: "signed")
@@ -335,15 +340,19 @@ class AppDelegate: FlutterAppDelegate, UIImagePickerControllerDelegate,
             let body = row["body"] as? String
           else { continue }
           let content = UNMutableNotificationContent()
-          content.title = id == "signature" ? "续签提醒" : "生日提醒"
+          let feeding = id.hasPrefix("feeding.")
+          content.title = feeding ? "喂奶提醒" : (id == "signature" ? "续签提醒" : "生日提醒")
           content.body = body
           content.sound = .default
-          let calendar = Calendar(identifier: .gregorian)
+          var calendar = Calendar(identifier: .gregorian)
+          // Repeat each feeding slot daily in UTC to preserve elapsed intervals across DST.
+          if feeding { calendar.timeZone = TimeZone(secondsFromGMT: 0)! }
           var parts = calendar.dateComponents(
-            [.year, .month, .day, .hour, .minute],
+            feeding ? [.hour, .minute, .second] : [.year, .month, .day, .hour, .minute],
             from: Date(timeIntervalSince1970: ms.doubleValue / 1000))
           parts.calendar = calendar
-          let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
+          if feeding { parts.timeZone = calendar.timeZone }
+          let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: feeding)
           group.enter()
           self.center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
           { _ in group.leave() }

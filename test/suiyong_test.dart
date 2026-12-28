@@ -36,6 +36,85 @@ class TestShelf extends ShelfController {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('喂奶提醒按开启时间或最近记录跨天循环，跳过已过期的时段', () {
+    final now = DateTime(2026, 12, 25, 23, 20, 15);
+    final c = TestShelf();
+    expect(c.feedingReminders(now), isEmpty);
+    c.feedingSince = now;
+    DateTime next() => DateTime.fromMillisecondsSinceEpoch(
+      c.feedingReminders(now).first['at'],
+    );
+    expect(c.feedingReminders(now), hasLength(8));
+    expect(next(), DateTime(2026, 12, 26, 2, 20, 15));
+    for (final hour in [19, 12]) {
+      c.rows.add({
+        ...fresh(feedingKind),
+        'updated': DateTime(2026, 12, 25, hour, 10).microsecondsSinceEpoch,
+      });
+    }
+    expect(next(), DateTime(2026, 12, 26, 1, 10));
+    c.rows.first['updated'] =
+        now.subtract(const Duration(hours: 3)).microsecondsSinceEpoch;
+    expect(next(), now.add(const Duration(hours: 3)));
+    c.rows.removeAt(0);
+    expect(next(), DateTime(2026, 12, 26, 0, 10));
+  });
+
+  testWidgets('喂奶设置默认关闭，授权后可修改间隔，关闭后取消调度', (t) async {
+    final c = Get.put<ShelfController>(TestShelf());
+    addTearDown(Get.reset);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(ios, null));
+    List scheduled = [];
+    bool allowed = false;
+    messenger.setMockMethodCallHandler(ios, (call) async {
+      if (call.method == 'authorize') return allowed;
+      if (call.method == 'schedule') {
+        scheduled = call.arguments;
+        return {'status': allowed ? '已授权' : '未授权', 'count': scheduled.length};
+      }
+      return null;
+    });
+    await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpAndSettle();
+    Future<void> tap(String label) async {
+      await t.tap(find.text(label));
+      await t.pumpAndSettle();
+    }
+
+    await t.tap(find.widgetWithText(NavigationDestination, '设置'));
+    await t.pumpAndSettle();
+    expect(
+      t.getTopLeft(find.text('功能设置')).dy,
+      lessThan(t.getTopLeft(find.text('系统设置')).dy),
+    );
+    await tap('喂奶设置');
+    expect(find.text('提醒间隔'), findsNothing);
+    await tap('喂奶提醒');
+    expect(c.feedingSince, isNull);
+    allowed = true;
+    await tap('喂奶提醒');
+    expect(find.text('每 3 小时'), findsOneWidget);
+    expect(scheduled, hasLength(8));
+    final since = c.feedingSince;
+    await tap('提醒间隔');
+    await tap('2 小时');
+    expect(c.feedingSince, since);
+    expect(scheduled, hasLength(12));
+    await c.change(fresh(feedingKind));
+    await t.pumpAndSettle();
+    expect(
+      scheduled.first['at'],
+      c.rows.single['updated'] ~/ 1000000 * 1000 + 7200000,
+    );
+    await tap('喂奶提醒');
+    expect(find.text('提醒间隔'), findsNothing);
+    expect(scheduled, isEmpty);
+    await t.pump(const Duration(seconds: 3));
+    await t.pumpAndSettle();
+  });
+
   test('喂奶记录本地重载后保留时间，间隔可超过一天', () async {
     final dir = await Directory.systemTemp.createTemp();
     addTearDown(() => dir.delete(recursive: true));
