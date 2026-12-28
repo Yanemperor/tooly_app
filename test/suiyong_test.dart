@@ -36,6 +36,145 @@ class TestShelf extends ShelfController {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('吸奶记录左右独立计时，奶量按侧继承并可恢复', (t) async {
+    await t.binding.setSurfaceSize(const Size(320, 568));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final start = DateTime(2026, 12, 28, 10);
+    final c = TestShelf()..testTime = start;
+    Get.put<ShelfController>(c);
+    addTearDown(Get.reset);
+    await t.pumpWidget(
+      GetMaterialApp(
+        theme: suiyongTheme(Brightness.light),
+        home: const Scaffold(body: RecordsTab()),
+      ),
+    );
+    await t.pumpAndSettle();
+    Future<void> tap(Finder target) async {
+      await t.tap(target);
+      await t.pumpAndSettle();
+    }
+
+    await tap(find.text('吸奶记录'));
+    expect(
+      t.getCenter(find.text('左侧')).dx,
+      lessThan(t.getCenter(find.text('右侧')).dx),
+    );
+    final add = find.text('新增吸奶');
+    await tap(add.first);
+    await tap(find.text('30 ml'));
+    expect(find.text('设置左侧吸奶量'), findsOneWidget);
+    await t.timedDrag(
+      find.byType(ListWheelScrollView),
+      const Offset(0, -44),
+      const Duration(milliseconds: 600),
+    );
+    await t.pumpAndSettle();
+    await tap(find.text('完成'));
+    c.testTime = start.add(const Duration(seconds: 20));
+    await tap(add.last);
+    final buttons = find.ancestor(
+      of: add,
+      matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+    );
+    for (final width in [320.0, 390.0]) {
+      await t.binding.setSurfaceSize(Size(width, 844));
+      await t.pumpAndSettle();
+      for (var i = 0; i < 2; i++) {
+        final button = t.getRect(buttons.at(i));
+        final card = find.byType(Card).at(i);
+        final surface = t.getRect(
+          find.descendant(
+            of: card,
+            matching: find.byWidgetPredicate(
+              (w) => w is Material && w.type == MaterialType.card,
+            ),
+          ),
+        );
+        expect(surface.left, button.left);
+        expect(surface.right, button.right);
+        final clock = find.text(i == 0 ? '10:00:00' : '10:00:20');
+        expect(t.widget<Text>(clock).style?.fontSize, 16);
+        expect(t.getCenter(clock).dx, button.center.dx);
+      }
+    }
+    expect(find.text('距上次吸奶\n00:00:20'), findsOneWidget);
+    expect(find.text('距上次吸奶\n00:00:00'), findsOneWidget);
+    c.testTime = start.add(const Duration(minutes: 2));
+    await tap(add.first);
+    expect(find.text('间隔 00:02:00'), findsOneWidget);
+    final restored =
+        TestShelf()
+          ..rows.addAll(
+            validate({'version': 1, 'rows': (c.store as Memory).saved}),
+          );
+    expect(restored.list(leftPumpKind).map((r) => r['milkMl']), [40, 40]);
+    expect(restored.list(rightPumpKind).single['milkMl'], 30);
+    expect(restored.list(feedingKind), isEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('吸奶器提醒默认三小时，按侧重排、恢复设置并独立关闭', (t) async {
+    final start = DateTime(2026, 12, 28, 22);
+    final c = TestShelf()..testTime = start;
+    Get.put<ShelfController>(c);
+    addTearDown(Get.reset);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(ios, null));
+    List scheduled = [];
+    Object? prefs;
+    messenger.setMockMethodCallHandler(ios, (call) async {
+      if (call.method == 'authorize') return true;
+      if (call.method == 'pumpingSettings') {
+        prefs = call.arguments ?? prefs;
+        return prefs;
+      }
+      if (call.method == 'schedule') {
+        scheduled = call.arguments;
+        return {'status': '已授权', 'count': scheduled.length};
+      }
+      return null;
+    });
+    await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpAndSettle();
+    Future<void> tap(String label) async {
+      await t.tap(find.text(label));
+      await t.pumpAndSettle();
+    }
+
+    await tap('设置');
+    await tap('吸奶器提醒');
+    expect(c.pumpingSince, isNull);
+    await tap('吸奶器提醒');
+    expect(find.text('每 3 小时'), findsOneWidget);
+    expect(scheduled, hasLength(16));
+    DateTime next(String side) => DateTime.fromMillisecondsSinceEpoch(
+      scheduled.firstWhere((r) => r['id'] == 'pumping.$side.0')['at'],
+    );
+    c.testTime = start.add(const Duration(minutes: 15));
+    await c.change({...fresh(leftPumpKind), 'name': '左侧吸奶'});
+    await t.pumpAndSettle();
+    expect(next('left'), DateTime(2026, 12, 29, 1, 15));
+    expect(next('right'), DateTime(2026, 12, 29, 1));
+    await c.change(c.rows.single, remove: true);
+    await t.pumpAndSettle();
+    expect(next('left'), next('right'));
+    await tap('提醒间隔');
+    await tap('1 小时');
+    expect(scheduled, hasLength(2));
+    expect(scheduled.every((r) => r['hourly'] == true), isTrue);
+    final restored = TestShelf();
+    await restored.loadMilkSettings();
+    expect(restored.pumpingSince, start);
+    expect(restored.pumpingMinutes, 60);
+    expect(restored.feedingSince, isNull);
+    c.feedingSince = start;
+    await tap('吸奶器提醒');
+    expect(scheduled, hasLength(8));
+    expect(scheduled.first['id'], 'feeding.0');
+  });
+
   test('喂奶提醒按开启时间或最近记录跨天循环，跳过已过期的时段', () {
     final now = DateTime(2026, 12, 25, 23, 20, 15);
     final c = TestShelf();

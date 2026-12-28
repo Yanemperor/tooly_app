@@ -6,7 +6,7 @@ class RecordsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListView(
     padding: const EdgeInsets.all(16),
-    children: const [FeedingEntry()],
+    children: const [FeedingEntry(), PumpingEntry()],
   );
 }
 
@@ -25,6 +25,21 @@ class FeedingEntry extends StatelessWidget {
   );
 }
 
+class PumpingEntry extends StatelessWidget {
+  const PumpingEntry({super.key});
+
+  @override
+  Widget build(BuildContext context) => Card.filled(
+    clipBehavior: Clip.antiAlias,
+    child: ListTile(
+      leading: const _Mark(Icons.water_drop_outlined),
+      title: const Text('吸奶记录'),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () => Get.to(() => const PumpingPage()),
+    ),
+  );
+}
+
 // Keep intervals consistent with the seconds displayed on both pages.
 DateTime _feedingTime(RowData row) => DateTime.fromMicrosecondsSinceEpoch(
   (row['updated'] as int) ~/ 1000000 * 1000000,
@@ -35,14 +50,54 @@ String feedingInterval(Duration gap) {
   return '${two(gap.inHours)}:${two(gap.inMinutes % 60)}:${two(gap.inSeconds % 60)}';
 }
 
-class FeedingPage extends StatefulWidget {
+class FeedingPage extends StatelessWidget {
   const FeedingPage({super.key});
 
   @override
-  State<FeedingPage> createState() => _FeedingPageState();
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('喂奶记录'),
+      actions: [
+        TextButton(
+          onPressed: () => Get.to(() => const FeedingHistoryPage()),
+          child: const Text('喂奶历史'),
+        ),
+      ],
+    ),
+    body: const SafeArea(child: _MilkLog(feedingKind)),
+  );
 }
 
-class _FeedingPageState extends State<FeedingPage> {
+class PumpingPage extends StatelessWidget {
+  const PumpingPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('吸奶记录')),
+    body: const SafeArea(
+      child: Row(
+        children: [
+          Expanded(child: _MilkLog(leftPumpKind)),
+          VerticalDivider(width: 1),
+          Expanded(child: _MilkLog(rightPumpKind)),
+        ],
+      ),
+    ),
+  );
+}
+
+class _MilkLog extends StatefulWidget {
+  const _MilkLog(this.kind);
+  final int kind;
+
+  @override
+  State<_MilkLog> createState() => _MilkLogState();
+}
+
+class _MilkLogState extends State<_MilkLog> {
+  bool get pumping => isPumpKind(widget.kind);
+  String get side => widget.kind == leftPumpKind ? '左侧' : '右侧';
+  String get name => pumping ? '$side吸奶' : '喂奶';
   final scroll = ScrollController();
 
   @override
@@ -68,7 +123,7 @@ class _FeedingPageState extends State<FeedingPage> {
         c.rows
           ..clear()
           ..addAll(next);
-        if (time != null && c.feedingSince != null) {
+        if (time != null && c.milkReminderEnabled(widget.kind)) {
           c.syncReminders();
         } else {
           c.update();
@@ -79,7 +134,11 @@ class _FeedingPageState extends State<FeedingPage> {
     final ml = await showModalBottomSheet<int>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => _MilkSheet(ml: record['milkMl']),
+      builder:
+          (_) => _MilkSheet(
+            ml: record['milkMl'],
+            title: pumping ? '设置$side吸奶量' : '调整奶量',
+          ),
     );
     if (ml == null || ml == record['milkMl']) return;
     await save(c, record['id'], ml: ml);
@@ -98,7 +157,7 @@ class _FeedingPageState extends State<FeedingPage> {
   Future<void> add(ShelfController c) async {
     await c.guard(() async {
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-      final records = c.list(feedingKind);
+      final records = c.list(widget.kind);
       final now = c.currentTime.microsecondsSinceEpoch;
       // Feeding edits change updated, while order retains the creation time.
       final recent = records.any((row) {
@@ -106,13 +165,13 @@ class _FeedingPageState extends State<FeedingPage> {
         return created <= now && created > now - Duration.microsecondsPerMinute;
       });
       if (recent) {
-        final confirmed = await ask('一分钟内已创建过记录', '是否继续创建新的喂奶记录？', '继续');
+        final confirmed = await ask('一分钟内已创建过记录', '是否继续创建新的$name记录？', '继续');
         if (!confirmed || !mounted) return;
       }
       final latest = records.firstOrNull;
       await c.change({
-        ...fresh(feedingKind),
-        'name': '喂奶',
+        ...fresh(widget.kind),
+        'name': name,
         'milkMl': latest?['milkMl'] ?? defaultMilkMl,
       });
       if (mounted && scroll.hasClients) scroll.jumpTo(0);
@@ -120,188 +179,205 @@ class _FeedingPageState extends State<FeedingPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('喂奶记录'),
-      actions: [
-        TextButton(
-          onPressed: () => Get.to(() => const FeedingHistoryPage()),
-          child: const Text('喂奶历史'),
-        ),
-      ],
-    ),
-    body: SafeArea(
-      child: GetBuilder<ShelfController>(
-        builder: (c) {
-          final records = c.list(feedingKind);
-          final times = records.map(_feedingTime).toList();
-          final theme = Theme.of(context);
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
-                  onPressed: () => add(c),
-                  icon: const Icon(Icons.add),
-                  label: const Text('新增记录'),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: _FeedingElapsed(c, times.firstOrNull),
-              ),
-              Expanded(
-                child:
-                    times.isEmpty
-                        ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
+  Widget build(BuildContext context) => GetBuilder<ShelfController>(
+    builder: (c) {
+      const pumpInset = 10.0;
+      final records = c.list(widget.kind);
+      final times = records.map(_feedingTime).toList();
+      final theme = Theme.of(context);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (pumping)
+            Text(
+              side,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleLarge,
+            ),
+          Padding(
+            padding: EdgeInsets.all(pumping ? pumpInset : 16),
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
+              onPressed: () => add(c),
+              icon: const Icon(Icons.add),
+              label: Text(pumping ? '新增吸奶' : '新增记录'),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: _FeedingElapsed(c, times.firstOrNull, pumping: pumping),
+          ),
+          Expanded(
+            child:
+                times.isEmpty
+                    ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _Mark(
+                            pumping
+                                ? Icons.water_drop_outlined
+                                : Icons.child_care_rounded,
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            pumping ? '暂无吸奶记录' : '暂无喂奶记录',
+                            style: theme.textTheme.bodyMedium,
+                          ),
+                        ],
+                      ),
+                    )
+                    : ListView.separated(
+                      controller: scroll,
+                      padding:
+                          pumping
+                              ? const EdgeInsets.symmetric(
+                                horizontal: pumpInset,
+                                vertical: 4,
+                              )
+                              : const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      itemCount: times.length,
+                      itemBuilder: (_, i) {
+                        final time = times[i];
+                        final record = records[i];
+                        final clock = time.toIso8601String().substring(11, 19);
+                        final timestamp = Column(
+                          crossAxisAlignment:
+                              pumping
+                                  ? CrossAxisAlignment.center
+                                  : CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              clock,
+                              style: (pumping
+                                      ? theme.textTheme.titleMedium
+                                      : theme.textTheme.titleLarge)
+                                  ?.copyWith(
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                    color:
+                                        i == 0
+                                            ? theme.colorScheme.primary
+                                            : null,
+                                  ),
+                            ),
+                            Text(ymd(time), style: theme.textTheme.bodySmall),
+                          ],
+                        );
+                        return Slidable(
+                          key: ValueKey(record['id']),
+                          endActionPane: ActionPane(
+                            extentRatio: pumping ? 0.85 : 0.56,
+                            motion: const DrawerMotion(),
                             children: [
-                              const _Mark(Icons.child_care_rounded),
-                              const SizedBox(height: 16),
-                              Text('暂无喂奶记录', style: theme.textTheme.bodyMedium),
+                              SlidableAction(
+                                padding: EdgeInsets.zero,
+                                label: '删除',
+                                backgroundColor: theme.colorScheme.error,
+                                onPressed:
+                                    (_) => c.guard(() async {
+                                      if (await ask(
+                                        '删除这条$name记录？',
+                                        '${ymd(time)} $clock',
+                                        '删除',
+                                      )) {
+                                        await c.change(record, remove: true);
+                                      }
+                                    }, wait: true),
+                              ),
+                              SlidableAction(
+                                flex: 2,
+                                padding: EdgeInsets.zero,
+                                label: '调整时间',
+                                backgroundColor: theme.colorScheme.primary,
+                                onPressed:
+                                    (_) => editTime(c, record['id'], time),
+                              ),
                             ],
                           ),
-                        )
-                        : ListView.separated(
-                          controller: scroll,
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                          itemCount: times.length,
-                          itemBuilder: (_, i) {
-                            final time = times[i];
-                            final record = records[i];
-                            final clock = time.toIso8601String().substring(
-                              11,
-                              19,
-                            );
-                            return Slidable(
-                              key: ValueKey(record['id']),
-                              endActionPane: ActionPane(
-                                extentRatio: 0.56,
-                                motion: const DrawerMotion(),
+                          child: Card.filled(
+                            margin: pumping ? EdgeInsets.zero : null,
+                            child: Padding(
+                              padding:
+                                  pumping
+                                      ? const EdgeInsets.all(8)
+                                      : const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 12,
+                                      ),
+                              child: Flex(
+                                direction:
+                                    pumping ? Axis.vertical : Axis.horizontal,
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment:
+                                    pumping
+                                        ? CrossAxisAlignment.stretch
+                                        : CrossAxisAlignment.center,
                                 children: [
-                                  SlidableAction(
-                                    padding: EdgeInsets.zero,
-                                    label: '删除',
-                                    backgroundColor: theme.colorScheme.error,
-                                    onPressed:
-                                        (_) => c.guard(() async {
-                                          if (await ask(
-                                            '删除这条喂奶记录？',
-                                            '${ymd(time)} $clock',
-                                            '删除',
-                                          )) {
-                                            await c.change(
-                                              record,
-                                              remove: true,
-                                            );
-                                          }
-                                        }, wait: true),
-                                  ),
-                                  SlidableAction(
-                                    flex: 2,
-                                    padding: EdgeInsets.zero,
-                                    label: '调整时间',
-                                    backgroundColor: theme.colorScheme.primary,
-                                    onPressed:
-                                        (_) => editTime(c, record['id'], time),
+                                  if (pumping) ...[
+                                    timestamp,
+                                    const SizedBox(height: 8),
+                                  ] else
+                                    Expanded(child: timestamp),
+                                  FilledButton.tonal(
+                                    onPressed: () => editMilk(c, record),
+                                    style: FilledButton.styleFrom(
+                                      minimumSize: const Size(88, 44),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                      ),
+                                      textStyle: theme.textTheme.titleMedium,
+                                    ),
+                                    child: Text("${record['milkMl']} ml"),
                                   ),
                                 ],
                               ),
-                              child: Card.filled(
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    16,
-                                    12,
-                                    16,
-                                    12,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              clock,
-                                              style: theme.textTheme.titleLarge
-                                                  ?.copyWith(
-                                                    fontFeatures: const [
-                                                      FontFeature.tabularFigures(),
-                                                    ],
-                                                    color:
-                                                        i == 0
-                                                            ? theme
-                                                                .colorScheme
-                                                                .primary
-                                                            : null,
-                                                  ),
-                                            ),
-                                            Text(
-                                              ymd(time),
-                                              style: theme.textTheme.bodySmall,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      FilledButton.tonal(
-                                        onPressed: () => editMilk(c, record),
-                                        style: FilledButton.styleFrom(
-                                          minimumSize: const Size(88, 44),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 14,
-                                          ),
-                                          textStyle:
-                                              theme.textTheme.titleMedium,
-                                        ),
-                                        child: Text("${record['milkMl']} ml"),
-                                      ),
+                            ),
+                          ),
+                        );
+                      },
+                      separatorBuilder: (_, i) {
+                        final gap = times[i].difference(times[i + 1]);
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              if (!pumping) ...[
+                                Icon(
+                                  Icons.more_vert_rounded,
+                                  size: 16,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              Flexible(
+                                child: Text(
+                                  '间隔 ${feedingInterval(gap)}',
+                                  textAlign: TextAlign.center,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
                                     ],
                                   ),
                                 ),
                               ),
-                            );
-                          },
-                          separatorBuilder: (_, i) {
-                            final gap = times[i].difference(times[i + 1]);
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(
-                                    Icons.more_vert_rounded,
-                                    size: 16,
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    '间隔 ${feedingInterval(gap)}',
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-              ),
-            ],
-          );
-        },
-      ),
-    ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+          ),
+        ],
+      );
+    },
   );
 }
 
 class _FeedingElapsed extends StatefulWidget {
-  const _FeedingElapsed(this.controller, this.last);
+  const _FeedingElapsed(this.controller, this.last, {required this.pumping});
+  final bool pumping;
 
   final ShelfController controller;
   final DateTime? last;
@@ -365,7 +441,7 @@ class _FeedingElapsedState extends State<_FeedingElapsed>
             : feedingInterval(gap.isNegative ? Duration.zero : gap);
     final theme = Theme.of(context);
     return Text(
-      '距上次喂奶  $value',
+      widget.pumping ? '距上次吸奶\n$value' : '距上次喂奶  $value',
       textAlign: TextAlign.center,
       style: theme.textTheme.titleMedium?.copyWith(
         color: theme.colorScheme.primary,
@@ -376,7 +452,8 @@ class _FeedingElapsedState extends State<_FeedingElapsed>
 }
 
 class _MilkSheet extends StatefulWidget {
-  const _MilkSheet({required this.ml});
+  const _MilkSheet({required this.ml, required this.title});
+  final String title;
   final int ml;
 
   @override
@@ -396,7 +473,7 @@ class _MilkSheetState extends State<_MilkSheet> {
 
   @override
   Widget build(BuildContext context) => _PickerSheet(
-    title: '调整奶量',
+    title: widget.title,
     onDone:
         () => Navigator.pop(context, (controller.selectedItem + 1) * milkStep),
     child: CupertinoPicker.builder(

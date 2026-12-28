@@ -100,6 +100,8 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
   DateTime? signed;
   DateTime? feedingSince;
   int feedingMinutes = 180;
+  DateTime? pumpingSince;
+  int pumpingMinutes = 180;
   DateTime now = DateTime.now();
   Timer? timer;
   Map<String, DateTime> dates = {};
@@ -119,15 +121,7 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       );
       version = await ios.invokeMethod<String>('version') ?? '';
       store.signature = await ios.invokeMethod<String>("signature") ?? "";
-      final prefs = await ios.invokeMapMethod<String, dynamic>(
-        'feedingSettings',
-      );
-      final since = prefs?['since'] as int? ?? 0;
-      feedingSince =
-          since > 0 ? DateTime.fromMillisecondsSinceEpoch(since) : null;
-      if (_intervals.containsKey(prefs?['minutes'])) {
-        feedingMinutes = prefs!['minutes'];
-      }
+      await loadMilkSettings();
       rows.addAll(await store.load());
       signed = DateTime.tryParse(store.signature);
       ready = true;
@@ -172,6 +166,7 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
     try {
       final all = [
         ...feedingReminders(now),
+        ...pumpingReminders(now),
         ...reminders(rows, now, signed: signed),
       ];
       limited = all.length > 64;
@@ -187,6 +182,8 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       final id = await ios.invokeMethod<String>('tap');
       if (id != null && id.startsWith('feeding.') && !isClosed) {
         Get.to(() => const FeedingPage());
+      } else if (id != null && id.startsWith('pumping.') && !isClosed) {
+        Get.to(() => const PumpingPage());
       } else if (id == "signature") {
         _select(_Tab.settings);
       } else if (id != null && !isClosed) {
@@ -253,7 +250,7 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
     rows
       ..clear()
       ..addAll(next);
-    if (r['kind'] == 2 || (r['kind'] == feedingKind && feedingSince != null)) {
+    if (r['kind'] == 2 || milkReminderEnabled(r['kind'])) {
       syncReminders();
     } else {
       update();

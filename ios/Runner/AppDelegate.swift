@@ -182,11 +182,11 @@ class AppDelegate: FlutterAppDelegate, UIImagePickerControllerDelegate,
             create: true
           ).path)
       } catch { result(failure("无法访问本机存储")) }
-    case "feedingSettings":
+    case "feedingSettings", "pumpingSettings":
       if let values = call.arguments as? [String: Any] {
-        UserDefaults.standard.set(values, forKey: "feedingSettings")
+        UserDefaults.standard.set(values, forKey: call.method)
       }
-      result(UserDefaults.standard.dictionary(forKey: "feedingSettings"))
+      result(UserDefaults.standard.dictionary(forKey: call.method))
     case "signature": result(UserDefaults.standard.string(forKey: "signed"))
     case "signed":
       UserDefaults.standard.set(path, forKey: "signed")
@@ -341,18 +341,21 @@ class AppDelegate: FlutterAppDelegate, UIImagePickerControllerDelegate,
           else { continue }
           let content = UNMutableNotificationContent()
           let feeding = id.hasPrefix("feeding.")
-          content.title = feeding ? "喂奶提醒" : (id == "signature" ? "续签提醒" : "生日提醒")
+          let pumping = id.hasPrefix("pumping.")
+          let recurring = feeding || pumping
+          content.title = pumping ? "吸奶器提醒" : feeding ? "喂奶提醒" : (id == "signature" ? "续签提醒" : "生日提醒")
           content.body = body
           content.sound = .default
           var calendar = Calendar(identifier: .gregorian)
-          // Repeat each feeding slot daily in UTC to preserve elapsed intervals across DST.
-          if feeding { calendar.timeZone = TimeZone(secondsFromGMT: 0)! }
+          // Repeat each recurring slot daily in UTC to preserve elapsed intervals across DST.
+          if recurring { calendar.timeZone = TimeZone(secondsFromGMT: 0)! }
           var parts = calendar.dateComponents(
-            feeding ? [.hour, .minute, .second] : [.year, .month, .day, .hour, .minute],
+            recurring ? [.hour, .minute, .second] : [.year, .month, .day, .hour, .minute],
             from: Date(timeIntervalSince1970: ms.doubleValue / 1000))
+          if recurring && row["hourly"] as? Bool == true { parts.hour = nil }
           parts.calendar = calendar
-          if feeding { parts.timeZone = calendar.timeZone }
-          let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: feeding)
+          if recurring { parts.timeZone = calendar.timeZone }
+          let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: recurring)
           group.enter()
           self.center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
           { _ in group.leave() }

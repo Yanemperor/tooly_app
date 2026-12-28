@@ -8,6 +8,9 @@ const schemes = {'闲鱼': 'fleamarket://', '微信': 'weixin://', '支付宝': 
 const nodes = ['提前一个月', '提前一周', '生日当天'];
 const tabs = ['文案', '照片', '朋友', '记录'];
 const feedingKind = 3;
+const leftPumpKind = 4;
+const rightPumpKind = 5;
+bool isPumpKind(int kind) => kind == leftPumpKind || kind == rightPumpKind;
 const defaultMilkMl = 30;
 const milkStep = 10;
 String newId() =>
@@ -18,7 +21,7 @@ String newId() =>
 final _rng = Random.secure();
 RowData fresh(int kind) => {
   'kind': kind,
-  if (kind == feedingKind) 'milkMl': defaultMilkMl,
+  if (kind == feedingKind || isPumpKind(kind)) 'milkMl': defaultMilkMl,
   'id': newId(),
   'name': '',
   'updated': 0,
@@ -101,11 +104,13 @@ String? invalid(RowData r) {
         return '该公历日期不存在';
       }
     case feedingKind:
+    case leftPumpKind:
+    case rightPumpKind:
       if (r['milkMl'] < milkStep || r['milkMl'] % milkStep != 0) {
-        return '喂奶量无效';
+        return '奶量无效';
       }
       if (r['updated'] <= 0 || r['updated'] > 8640000000000000000) {
-        return '喂奶时间无效';
+        return '记录时间无效';
       }
     default:
       return '未知类别';
@@ -123,7 +128,8 @@ List<RowData> validate(dynamic doc) {
   final feeding = fresh(feedingKind);
   return (doc['rows'] as List).map((r) {
     final isFeeding = r is RowData && r['kind'] == feedingKind;
-    final schema = isFeeding ? feeding : base;
+    final isPump = r is RowData && r['kind'] is int && isPumpKind(r['kind']);
+    final schema = isFeeding || isPump ? feeding : base;
     if (isFeeding) r.putIfAbsent('milkMl', () => defaultMilkMl);
     // Older backups used the edit time as the only sort key.
     if (r is RowData) r.putIfAbsent('rebuilt', () => false);

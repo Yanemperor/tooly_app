@@ -83,7 +83,11 @@ class _Dashboard extends StatelessWidget {
     children: [
       for (final kind in [0, 1, feedingKind]) ...[
         _Heading(tabs[kind], onTap: () => c._open(kind)),
-        if (kind == feedingKind) const FeedingEntry() else preview(kind),
+        if (kind == feedingKind) ...[
+          const FeedingEntry(),
+          const PumpingEntry(),
+        ] else
+          preview(kind),
         const SizedBox(height: 16),
       ],
     ],

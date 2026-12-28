@@ -201,6 +201,12 @@ extension Actions on ShelfController {
           trailing: const Icon(Icons.chevron_right),
           onTap: () => Get.to(() => const _FeedingSettingsPage()),
         ),
+        ListTile(
+          leading: const Icon(Icons.water_drop_outlined),
+          title: const Text('吸奶器提醒'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Get.to(() => const _FeedingSettingsPage(pumping: true)),
+        ),
       ]),
       const SizedBox(height: 12),
       const _Heading('系统设置'),
