@@ -12,6 +12,7 @@ import 'storage.dart';
 part 'editor.dart';
 part 'actions.dart';
 part 'feeding.dart';
+part 'feeding_history.dart';
 part 'dashboard.dart';
 
 enum _Tab {
@@ -28,7 +29,7 @@ const ios = MethodChannel('suiyong');
 const icons = [
   Icons.notes_rounded,
   Icons.photo_library_outlined,
-  Icons.cake_outlined,
+  Icons.people_outline_rounded,
   Icons.history_rounded,
 ];
 void toast(String msg) {
@@ -213,10 +214,12 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
     }
   }
 
+  DateTime get currentTime => DateTime.now();
+
   Future<void> change(RowData r, {bool remove = false, String? photo}) async {
     final next = rows.where((a) => a['id'] != r['id']).toList();
     if (!remove) {
-      final now = DateTime.now().microsecondsSinceEpoch;
+      final now = currentTime.microsecondsSinceEpoch;
       next.add({
         ...r,
         'updated': now,
@@ -321,7 +324,7 @@ class Home extends StatelessWidget {
             centerTitle: false,
             title: Text(
               c._tab.label,
-              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+              style: Theme.of(context).textTheme.headlineMedium,
             ),
           ),
           body:
@@ -366,7 +369,7 @@ class _FeaturePage extends StatelessWidget {
               if (kind < 3)
                 IconButton(
                   tooltip: '新增',
-                  icon: const Icon(Icons.add_circle_outline),
+                  icon: const Icon(Icons.add_rounded),
                   onPressed: () => c.edit(fresh(kind)),
                 ),
             ],
@@ -409,7 +412,7 @@ class _ItemList extends StatelessWidget {
           ],
         ),
         child: Card(
-          elevation: 0,
+          margin: const EdgeInsets.only(bottom: 10),
           child: ListTile(
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 14,
@@ -431,16 +434,33 @@ class _ItemList extends StatelessWidget {
                                 (_, __, ___) => const Icon(Icons.broken_image),
                           ),
                         )
+                    : k == 2
+                    ? const _Mark(Icons.person_outline_rounded)
                     : null,
-            title: Text(
-              "${r['pin'] ? '📌 ' : ''}${r['name']}",
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.bold),
+            title: Row(
+              children: [
+                if (r['pin']) ...[
+                  Icon(
+                    Icons.push_pin_rounded,
+                    size: 15,
+                    color: Get.theme.colorScheme.primary,
+                    semanticLabel: '置顶',
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                Expanded(
+                  child: Text(
+                    r['name'],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
             ),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                const SizedBox(height: 4),
                 Text(
                   k == 0
                       ? r['text']
@@ -494,7 +514,7 @@ class _ItemList extends StatelessWidget {
       children: [
         if (k == 2)
           Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             child: SearchBar(
               elevation: const WidgetStatePropertyAll(0),
               leading: const Icon(Icons.search),
@@ -516,11 +536,7 @@ class _ItemList extends StatelessWidget {
                             : Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
-                                  icons[k],
-                                  size: 64,
-                                  color: Get.theme.colorScheme.primary,
-                                ),
+                                _Mark(icons[k]),
                                 const SizedBox(height: 16),
                                 Text(
                                   [
@@ -541,14 +557,14 @@ class _ItemList extends StatelessWidget {
                   : k == 0
                   ? ReorderableListView.builder(
                     key: PageStorageKey(k),
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                     itemCount: items.length,
                     onReorder: c.reorderText,
                     itemBuilder: buildItem,
                   )
                   : ListView.builder(
                     key: PageStorageKey(k),
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                     itemCount: items.length,
                     itemBuilder: buildItem,
                   ),

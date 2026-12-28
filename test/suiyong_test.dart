@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:tooly_app/common/suiyong_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +22,10 @@ class Memory extends Storage {
 }
 
 class TestShelf extends ShelfController {
+  DateTime? testTime;
+  @override
+  DateTime get currentTime => testTime ?? super.currentTime;
+
   @override
   Future<void> load() async {
     store = Memory();
@@ -62,6 +67,115 @@ void main() {
     );
   });
 
+  testWidgets('喂奶历史按本地自然日统计，支持滑动、箭头和日历选日', (t) async {
+    t.view.physicalSize = const Size(375, 812);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final shelf = TestShelf()..testTime = DateTime(2026, 1, 1, 9);
+    Get.put<ShelfController>(shelf);
+    addTearDown(Get.reset);
+    for (final (time, ml) in [
+      (DateTime(2026, 1, 1, 8, 30, 15), 120),
+      (DateTime(2025, 12, 31, 23, 59, 59), 60),
+      (DateTime(2026, 1, 1), 90),
+    ]) {
+      shelf.rows.add({
+        ...fresh(feedingKind),
+        'updated': time.microsecondsSinceEpoch,
+        'milkMl': ml,
+      });
+    }
+    shelf.rows.add({
+      ...fresh(0),
+      'updated': shelf.testTime!.microsecondsSinceEpoch,
+    });
+    await t.pumpWidget(
+      GetMaterialApp(
+        theme: suiyongTheme(Brightness.light),
+        home: const FeedingPage(),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('喂奶历史'));
+    await t.pumpAndSettle();
+    expect(find.text('2026-01-01'), findsOneWidget);
+    expect(find.text('2 次'), findsOneWidget);
+    expect(find.text('210 ml'), findsOneWidget);
+    expect(find.text('奶量变化 (ml)'), findsOneWidget);
+    expect(find.text('08:30:15'), findsNWidgets(2));
+    expect(find.text('23:59:59'), findsNothing);
+    await t.drag(find.text('奶量变化 (ml)'), const Offset(300, 0));
+    await t.pumpAndSettle();
+    expect(find.text('2025-12-31'), findsOneWidget);
+    expect(find.text('60 ml'), findsOneWidget);
+    expect(find.text('23:59:59'), findsOneWidget);
+    await t.drag(find.text('23:59:59'), const Offset(-300, 0));
+    await t.pumpAndSettle();
+    expect(find.text('210 ml'), findsOneWidget);
+    await t.tap(find.byTooltip('后一天'));
+    await t.pumpAndSettle();
+    expect(find.text('0 次'), findsOneWidget);
+    expect(find.text('0 ml'), findsOneWidget);
+    expect(find.text('当天暂无喂奶记录'), findsOneWidget);
+    await t.tap(find.text('2026-01-02'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('1').last);
+    await t.pumpAndSettle();
+    await t.tap(find.text('OK'));
+    await t.pumpAndSettle();
+    expect(find.text('210 ml'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('新增记录'), findsOneWidget);
+  });
+
+  testWidgets('喂奶计时每秒刷新，重复新增可以取消，满一分钟直接创建', (t) async {
+    final start = DateTime(2026, 12, 27, 23, 59, 30);
+    final shelf = TestShelf()..testTime = start;
+    Get.put<ShelfController>(shelf);
+    addTearDown(Get.reset);
+    await t.pumpWidget(
+      GetMaterialApp(
+        theme: suiyongTheme(Brightness.light),
+        home: const FeedingPage(),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('--:--:--'), findsOneWidget);
+    final add = find.text('新增记录');
+    await t.tap(add);
+    await t.pumpAndSettle();
+    expect(find.textContaining('距上次喂奶  00:00:00'), findsOneWidget);
+    shelf.testTime = start.add(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.textContaining('距上次喂奶  00:00:01'), findsOneWidget);
+    shelf.rows.single['updated'] =
+        start.subtract(const Duration(hours: 2)).microsecondsSinceEpoch;
+    shelf.update();
+    shelf.testTime = start.add(const Duration(seconds: 59));
+    await t.pumpAndSettle();
+    expect(find.textContaining('距上次喂奶  02:00:59'), findsOneWidget);
+    await t.tap(add);
+    await t.pumpAndSettle();
+    expect(find.text('一分钟内已创建过记录'), findsOneWidget);
+    expect(
+      t.getCenter(find.text('取消')).dx,
+      lessThan(t.getCenter(find.text('继续')).dx),
+    );
+    await t.tap(find.text('取消'));
+    await t.pumpAndSettle();
+    expect(shelf.rows, hasLength(1));
+    shelf.testTime = start.add(const Duration(minutes: 1));
+    await t.tap(add);
+    await t.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(shelf.rows, hasLength(2));
+    expect(find.textContaining('距上次喂奶  00:00:00'), findsOneWidget);
+    await shelf.change(shelf.rows.last, remove: true);
+    await t.pumpAndSettle();
+    expect(find.textContaining('距上次喂奶  02:01:00'), findsOneWidget);
+  });
+
   testWidgets('奶量滚轮每格 10 ml，触发轻震，新增继承且独立保存', (t) async {
     final c = Get.put<ShelfController>(TestShelf());
     addTearDown(Get.reset);
@@ -75,42 +189,68 @@ void main() {
         return null;
       },
     );
-    await t.pumpWidget(const GetMaterialApp(home: FeedingPage()));
+    await t.pumpWidget(
+      GetMaterialApp(
+        theme: suiyongTheme(Brightness.light),
+        home: const FeedingPage(),
+      ),
+    );
     await t.pumpAndSettle();
     Future<void> add() async {
+      final repeated = c.rows.isNotEmpty;
       await t.tap(find.text('新增记录'));
       await t.pumpAndSettle();
+      if (repeated) {
+        await t.tap(find.text('继续'));
+        await t.pumpAndSettle();
+      }
     }
 
     await add();
     expect(c.rows.single['milkMl'], 30);
     final stamp = c.rows.single['updated'];
     final wheels = find.byType(ListWheelScrollView);
-    await t.timedDrag(
-      wheels.first,
-      const Offset(0, -44),
-      const Duration(milliseconds: 600),
-    );
-    await t.pumpAndSettle();
+    Future<void> adjustWheel(Finder button, double delta, String action) async {
+      expect(wheels, findsNothing);
+      await t.tap(button);
+      await t.pumpAndSettle();
+      expect(find.text('调整奶量'), findsOneWidget);
+      expect(
+        t.getCenter(find.text('取消')).dx,
+        lessThan(t.getCenter(find.text('完成')).dx),
+      );
+      await t.timedDrag(
+        wheels,
+        Offset(0, delta),
+        const Duration(milliseconds: 600),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text(action));
+      await t.pumpAndSettle();
+    }
+
+    await adjustWheel(find.text('30 ml'), -44, '取消');
+    expect(c.rows.single['milkMl'], 30);
+    expect((c.store as Memory).saved.single['milkMl'], 30);
+    feedback.clear();
+    await adjustWheel(find.text('30 ml'), -44, '完成');
     expect(feedback, ['HapticFeedbackType.selectionClick']);
+    expect(find.text('40 ml'), findsOneWidget);
     await add();
     expect(c.list(feedingKind).map((r) => r['milkMl']), [40, 40]);
-    await t.timedDrag(
-      wheels.last,
-      const Offset(0, 44),
-      const Duration(milliseconds: 600),
-    );
-    await t.pumpAndSettle();
-    await t.pump(const Duration(milliseconds: 250));
+    await adjustWheel(find.text('40 ml').last, 44, '完成');
     expect(c.list(feedingKind).map((r) => r['milkMl']), [40, 30]);
     expect(c.list(feedingKind).last['updated'], stamp);
     expect((c.store as Memory).saved.first['milkMl'], 30);
     expect(feedback, List.filled(2, 'HapticFeedbackType.selectionClick'));
     await add();
     expect(c.list(feedingKind).first['milkMl'], 40);
+    await t.tap(find.text('喂奶历史'));
+    await t.pumpAndSettle();
+    expect(find.text('110 ml'), findsOneWidget);
   }, variant: TargetPlatformVariant.mobile());
 
-  testWidgets('在奶量滚轮左侧上下滑动只滚动列表，不修改奶量', (t) async {
+  testWidgets('在奶量按钮上滑动只滚动列表，不打开弹窗或修改奶量', (t) async {
     final c = Get.put<ShelfController>(TestShelf());
     addTearDown(Get.reset);
     for (var i = 0; i < 8; i++) {
@@ -120,19 +260,23 @@ void main() {
         'updated': DateTime(2026, 12, 27, 12 - i).microsecondsSinceEpoch,
       });
     }
-    await t.pumpWidget(const GetMaterialApp(home: FeedingPage()));
+    await t.pumpWidget(
+      GetMaterialApp(
+        theme: suiyongTheme(Brightness.light),
+        home: const FeedingPage(),
+      ),
+    );
     await t.pumpAndSettle();
-    final unit = t.getRect(find.text('ml').at(1));
     final clock = find.text('11:00:00');
     final before = t.getCenter(clock).dy;
-    await t.timedDragFrom(
-      Offset(unit.right - 90, unit.center.dy),
+    await t.timedDrag(
+      find.text('30 ml').at(1),
       const Offset(0, -80),
       const Duration(milliseconds: 500),
     );
     await t.pumpAndSettle();
-    await t.pump(const Duration(milliseconds: 250));
     expect(t.getCenter(clock).dy, lessThan(before));
+    expect(find.byType(BottomSheet), findsNothing);
     expect(c.rows.every((r) => r['milkMl'] == 30), isTrue);
   });
 
@@ -148,7 +292,12 @@ void main() {
         'milkMl': time == original ? 80 : 30,
       });
     }
-    await t.pumpWidget(const GetMaterialApp(home: FeedingPage()));
+    await t.pumpWidget(
+      GetMaterialApp(
+        theme: suiyongTheme(Brightness.light),
+        home: const FeedingPage(),
+      ),
+    );
     await t.pumpAndSettle();
     Future<void> adjust() async {
       await t.drag(find.text('11:24:37'), const Offset(-380, 0));
@@ -200,7 +349,12 @@ void main() {
         'updated': DateTime(2026, 12, 27, hour).microsecondsSinceEpoch,
       });
     }
-    await t.pumpWidget(const GetMaterialApp(home: FeedingPage()));
+    await t.pumpWidget(
+      GetMaterialApp(
+        theme: suiyongTheme(Brightness.light),
+        home: const FeedingPage(),
+      ),
+    );
     await t.pumpAndSettle();
     Future<void> swipeAndDelete() async {
       await t.drag(find.text('11:00:00'), const Offset(-300, 0));
@@ -240,6 +394,7 @@ void main() {
         });
       }
     }
+    c.rows.last['name'] = '地铁乘车二维码';
     String? copied;
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
@@ -248,25 +403,37 @@ void main() {
         return null;
       },
     );
-    await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpWidget(
+      GetMaterialApp(theme: suiyongTheme(Brightness.light), home: const Home()),
+    );
     await t.pumpAndSettle();
     expect(find.byType(NavigationDestination), findsNWidgets(3));
     expect(find.widgetWithText(NavigationDestination, '文案'), findsNothing);
     expect(find.text('朋友'), findsNothing);
     expect(find.textContaining('正文'), findsNothing);
     expect(find.text('复制'), findsNWidgets(4));
-    for (final label in ['文案', '照片']) {
-      expect(find.text('${label}1'), findsNothing);
-      expect(
-        t.getCenter(find.text('${label}0')).dy,
-        t.getCenter(find.text('${label}2')).dy,
-      );
-    }
+    expect(find.text('文案1'), findsNothing);
+    expect(find.text('照片1'), findsNothing);
+    Offset center(String name) => t.getCenter(find.text(name));
+    expect(center('文案0').dy, center('文案2').dy);
+    expect(center('照片0').dy, center('地铁乘车二维').dy);
+    expect(center('照片3').dy, center('照片2').dy);
+    expect(center('照片3').dy, greaterThan(center('照片0').dy));
+    expect(center('照片3').dx, center('照片0').dx);
     await t.tap(find.text('复制').first);
     await t.pumpAndSettle();
     expect(copied, '正文00');
-    await t.tap(find.text('照片0'));
+    expect(find.text('地铁乘车二维码'), findsNothing);
+    await t.tap(find.text('地铁乘车二维'));
     await t.pumpAndSettle();
+    expect(find.textContaining('正文14'), findsOneWidget);
+    expect(find.text('编辑照片'), findsOneWidget);
+    expect(find.text('照片1'), findsNothing);
+    Get.back();
+    await t.pumpAndSettle();
+    await t.tap(find.text('照片'));
+    await t.pumpAndSettle();
+    expect(find.text('地铁乘车二维码'), findsOneWidget);
     expect(find.text('照片1'), findsOneWidget);
     await t.pageBack();
     await t.pumpAndSettle();
@@ -284,7 +451,9 @@ void main() {
     final c = Get.put<ShelfController>(TestShelf());
     addTearDown(Get.reset);
     c.rows.add({...fresh(2), 'name': '小李'});
-    await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpWidget(
+      GetMaterialApp(theme: suiyongTheme(Brightness.light), home: const Home()),
+    );
     await t.pumpAndSettle();
     await t.tap(find.text('功能'));
     await t.pumpAndSettle();
@@ -305,10 +474,12 @@ void main() {
     expect(find.text('小李'), findsOneWidget);
   });
 
-  testWidgets('记录入口打开喂奶页，每次点击新增一条，相邻记录之间显示间隔', (t) async {
+  testWidgets('记录入口打开喂奶页，确认连续新增后相邻记录之间显示间隔', (t) async {
     final c = Get.put<ShelfController>(TestShelf());
     addTearDown(Get.reset);
-    await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpWidget(
+      GetMaterialApp(theme: suiyongTheme(Brightness.light), home: const Home()),
+    );
     await t.pumpAndSettle();
     await t.tap(find.text('功能'));
     await t.pumpAndSettle();
@@ -321,6 +492,11 @@ void main() {
     for (var i = 1; i <= 3; i++) {
       await t.tap(find.text('新增记录'));
       await t.pumpAndSettle();
+      if (i > 1) {
+        expect(c.rows, hasLength(i - 1));
+        await t.tap(find.text('继续'));
+        await t.pumpAndSettle();
+      }
       final saved = (c.store as Memory).saved;
       expect(saved, hasLength(i));
       expect(
@@ -370,7 +546,12 @@ void main() {
   testWidgets('新增朋友可选择出生日期、切换历法并清除', (t) async {
     Get.put<ShelfController>(TestShelf());
     addTearDown(Get.reset);
-    await t.pumpWidget(GetMaterialApp(home: Editor(row: fresh(2))));
+    await t.pumpWidget(
+      GetMaterialApp(
+        theme: suiyongTheme(Brightness.dark),
+        home: Editor(row: fresh(2)),
+      ),
+    );
     await t.pumpAndSettle();
     await t.tap(find.text('出生年月日（选填）'));
     await t.pumpAndSettle();
@@ -453,7 +634,9 @@ void main() {
   testWidgets('长按文案拖动后编辑并重新加载，保留顺序', (t) async {
     final c = Get.put<ShelfController>(TestShelf());
     addTearDown(Get.reset);
-    await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpWidget(
+      GetMaterialApp(theme: suiyongTheme(Brightness.light), home: const Home()),
+    );
     await t.pumpAndSettle();
     await t.tap(find.text('文案'));
     await t.pumpAndSettle();
@@ -629,7 +812,9 @@ void main() {
         return null;
       },
     );
-    await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpWidget(
+      GetMaterialApp(theme: suiyongTheme(Brightness.light), home: const Home()),
+    );
     await t.pumpAndSettle();
     await t.tap(find.text('新增文案'));
     await t.pumpAndSettle();

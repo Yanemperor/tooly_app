@@ -47,7 +47,7 @@ class _EditorState extends State<Editor> {
       inputFormatters: number ? [FilteringTextInputFormatter.digitsOnly] : null,
       decoration: InputDecoration(
         labelText: label,
-        border: const OutlineInputBorder(),
+        alignLabelWithHint: lines > 1,
       ),
       onChanged: (v) {
         if (number) {
@@ -74,7 +74,7 @@ class _EditorState extends State<Editor> {
     final today = DateTime.now();
     final initial = dates?.solar;
     return ListTile(
-      contentPadding: EdgeInsets.zero,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
       leading: const Icon(Icons.calendar_month_outlined),
       title: const Text('出生年月日（选填）'),
       subtitle: Text(dates?.label ?? '选择公历日期，自动换算农历生日'),
@@ -120,7 +120,7 @@ class _EditorState extends State<Editor> {
   }
 
   Widget toggle(String key, String title) => SwitchListTile(
-    contentPadding: EdgeInsets.zero,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16),
     title: Text(title),
     value: r[key],
     onChanged: (v) => set(key, v),
@@ -205,13 +205,15 @@ class _EditorState extends State<Editor> {
       body: AbsorbPointer(
         absorbing: working,
         child: ListView(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
             if (working) const LinearProgressIndicator(),
             input('name', ['标题', '照片名称', '姓名'][k]),
             if (k == 0) ...[
               input('text', '文案内容', lines: 6),
-              toggle('once', '一次性使用'),
+              const _Heading('复制选项'),
+              _Panel([toggle('once', '一次性使用')]),
+              const SizedBox(height: 12),
               options('target', '复制后打开', targets),
               if (r['target'] == '自定义') input('url', '可信 URL 或 Scheme'),
               if (schemes.containsKey(r['target']))
@@ -225,9 +227,11 @@ class _EditorState extends State<Editor> {
                   cacheWidth: 640,
                   errorBuilder: (_, __, ___) => const Text('无法预览，请更换照片'),
                 ),
-              OutlinedButton(
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                icon: const Icon(Icons.photo_library_outlined),
                 onPressed: () => recognize(true),
-                child: Text(r['image'] == '' ? '从相册导入' : '替换照片'),
+                label: Text(r['image'] == '' ? '从相册导入' : '替换照片'),
               ),
               if (r['image'] != '')
                 TextButton(
@@ -238,10 +242,16 @@ class _EditorState extends State<Editor> {
               options('method', '默认打开方式', methods),
             ],
             if (k == 2) ...[
-              birthPicker(),
-              toggle('birthday', '设置生日'),
+              const _Heading('生日'),
+              _Panel([birthPicker(), toggle('birthday', '设置生日')]),
               if (r['birthday']) ...[
-                const Text('选择每年过生日的历法，只记得月日也可以直接填写。'),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    '选择每年过生日的历法，也可以只填写月日。',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
                 SegmentedButton<bool>(
                   segments: const [
                     ButtonSegment(value: false, label: Text('公历')),
@@ -257,7 +267,7 @@ class _EditorState extends State<Editor> {
                     }
                   },
                 ),
-                if (r['lunar']) toggle('leap', '闰月'),
+                if (r['lunar']) _Panel([toggle('leap', '闰月')]),
                 input('year', '出生年份（选填）', number: true),
                 Row(
                   children: [
@@ -266,28 +276,33 @@ class _EditorState extends State<Editor> {
                     Expanded(child: input('day', '日', number: true)),
                   ],
                 ),
-                toggle('notify', '生日提醒'),
-                if (r['notify']) ...[
-                  for (final n in nodes) toggle(n, n),
-                  ListTile(
-                    title: const Text('提醒时间'),
-                    trailing: Text(clockLabel(r)),
-                    onTap: () async {
-                      final t = await showTimePicker(
-                        context: context,
-                        initialTime: TimeOfDay(
-                          hour: r['minute'] ~/ 60,
-                          minute: r['minute'] % 60,
-                        ),
-                      );
-                      if (t != null) set('minute', t.hour * 60 + t.minute);
-                    },
-                  ),
-                ],
+                _Panel([
+                  toggle('notify', '生日提醒'),
+                  if (r['notify']) ...[
+                    for (final n in nodes) toggle(n, n),
+                    ListTile(
+                      title: const Text('提醒时间'),
+                      trailing: Text(clockLabel(r)),
+                      onTap: () async {
+                        final t = await showTimePicker(
+                          context: context,
+                          initialTime: TimeOfDay(
+                            hour: r['minute'] ~/ 60,
+                            minute: r['minute'] % 60,
+                          ),
+                        );
+                        if (t != null) set('minute', t.hour * 60 + t.minute);
+                      },
+                    ),
+                  ],
+                ]),
               ],
             ],
             if (k != 0) input('note', '备注', lines: 3),
-            if (k != 2) toggle('pin', '置顶'),
+            if (k != 2) ...[
+              const SizedBox(height: 12),
+              _Panel([toggle('pin', '置顶')]),
+            ],
           ],
         ),
       ),

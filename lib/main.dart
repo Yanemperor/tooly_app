@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 
-import 'common/app_colors.dart';
+import 'common/suiyong_theme.dart';
 import 'routes/app_pages.dart';
 
 void main() => runApp(const MyApp());
@@ -24,12 +24,9 @@ class MyApp extends StatelessWidget {
             locale: const Locale('zh', 'CN'),
             supportedLocales: const [Locale('zh', 'CN')],
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            darkTheme: ThemeData(
-              colorSchemeSeed: AppColors.primary,
-              brightness: Brightness.dark,
-            ),
+            darkTheme: suiyongTheme(Brightness.dark),
             debugShowCheckedModeBanner: false,
-            theme: ThemeData(colorSchemeSeed: AppColors.primary),
+            theme: suiyongTheme(Brightness.light),
             initialRoute: AppPages.root,
             getPages: AppPages.pages,
           ),

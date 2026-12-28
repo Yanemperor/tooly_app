@@ -1,5 +1,77 @@
 part of 'home.dart';
 
+class _Panel extends StatelessWidget {
+  const _Panel(this.children, {this.indent = 16});
+  final List<Widget> children;
+  final double indent;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (int i = 0; i < children.length; i++) ...[
+          if (i > 0) Divider(indent: indent, endIndent: 16),
+          children[i],
+        ],
+      ],
+    ),
+  );
+}
+
+class _Mark extends StatelessWidget {
+  const _Mark(this.icon);
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: colors.secondaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Icon(icon, size: 22, color: colors.onSecondaryContainer),
+    );
+  }
+}
+
+class _Heading extends StatelessWidget {
+  const _Heading(this.title, {this.onTap});
+  final String title;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    child: InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            if (onTap != null)
+              Icon(
+                Icons.chevron_right_rounded,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 class _Dashboard extends StatelessWidget {
   const _Dashboard(this.c);
   final ShelfController c;
@@ -7,25 +79,12 @@ class _Dashboard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListView(
     key: const PageStorageKey('home'),
-    padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
     children: [
       for (final kind in [0, 1, feedingKind]) ...[
-        InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () => c._open(kind),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-            child: Row(
-              children: [
-                Text(tabs[kind], style: Theme.of(context).textTheme.titleLarge),
-                const Spacer(),
-                const Icon(Icons.chevron_right),
-              ],
-            ),
-          ),
-        ),
+        _Heading(tabs[kind], onTap: () => c._open(kind)),
         if (kind == feedingKind) const FeedingEntry() else preview(kind),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
       ],
     ],
   );
@@ -33,50 +92,72 @@ class _Dashboard extends StatelessWidget {
   Widget preview(int kind) {
     final items = c.list(kind).take(4).toList();
     if (items.isEmpty) {
-      return OutlinedButton.icon(
-        onPressed: () => c.edit(fresh(kind)),
-        icon: const Icon(Icons.add),
-        label: Text('新增${tabs[kind]}'),
+      return Card(
+        child: ListTile(
+          leading: _Mark(icons[kind]),
+          title: Text('新增${tabs[kind]}'),
+          trailing: const Icon(Icons.add_rounded),
+          onTap: () => c.edit(fresh(kind)),
+        ),
       );
     }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (int i = 0; i < 4; i++)
-          Expanded(child: i < items.length ? tile(items[i]) : const SizedBox()),
-      ],
+    final columns = kind == 1 ? 2 : 4;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        child: Column(
+          children: [
+            for (int start = 0; start < items.length; start += columns) ...[
+              if (start > 0) const Divider(indent: 12, endIndent: 12),
+              Row(
+                children: [
+                  for (int i = start; i < start + columns; i++)
+                    Expanded(
+                      child:
+                          i < items.length ? tile(items[i]) : const SizedBox(),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 
   Widget tile(RowData row) {
     final int kind = row['kind'];
-    return Card.filled(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => c._open(kind),
-        child: Padding(
-          padding:
-              kind == 0
-                  ? const EdgeInsets.fromLTRB(4, 12, 4, 4)
-                  : const EdgeInsets.symmetric(horizontal: 4, vertical: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                row['name'],
+    final String name = row['name'];
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: kind == 1 ? () => c.openPhoto(row) : () => c._open(kind),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              alignment: Alignment.center,
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Text(
+                kind == 1 ? name.characters.take(6).toString() : name,
+                semanticsLabel: name,
                 textAlign: TextAlign.center,
-                maxLines: 1,
+                maxLines: kind == 1 ? 2 : 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
-              if (kind == 0)
-                FilledButton.tonal(
-                  style: FilledButton.styleFrom(padding: EdgeInsets.zero),
-                  onPressed: row['text'] == '' ? null : () => c.copy(row),
-                  child: const Text('复制'),
+            ),
+            if (kind == 0)
+              FilledButton.tonal(
+                style: FilledButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(0, 36),
                 ),
-            ],
-          ),
+                onPressed: row['text'] == '' ? null : () => c.copy(row),
+                child: const Text('复制'),
+              ),
+          ],
         ),
       ),
     );
@@ -92,19 +173,15 @@ class _Features extends StatelessWidget {
     key: const PageStorageKey('features'),
     padding: const EdgeInsets.all(16),
     children: [
-      for (int kind = 0; kind < tabs.length; kind++)
-        Card.filled(
-          clipBehavior: Clip.antiAlias,
-          child: ListTile(
-            leading: Icon(
-              icons[kind],
-              color: Theme.of(context).colorScheme.primary,
-            ),
+      _Panel([
+        for (int kind = 0; kind < tabs.length; kind++)
+          ListTile(
+            leading: _Mark(icons[kind]),
             title: Text(tabs[kind]),
-            trailing: const Icon(Icons.chevron_right),
+            trailing: const Icon(Icons.chevron_right_rounded),
             onTap: () => c._open(kind),
           ),
-        ),
+      ], indent: 68),
     ],
   );
 }

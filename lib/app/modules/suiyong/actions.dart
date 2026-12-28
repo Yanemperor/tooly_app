@@ -50,7 +50,10 @@ extension Actions on ShelfController {
             if (r['birthday'] && r['notify'])
               Text("${clockLabel(r)} · ${nodes.where((n) => r[n]).join('、')}"),
             const SizedBox(height: 16),
-            SelectableText(r['note']),
+            if (r['note'] != '') ...[
+              SelectableText(r['note'], style: Get.textTheme.bodyMedium),
+              const SizedBox(height: 24),
+            ],
             FilledButton(
               onPressed: () {
                 Get.back();
@@ -178,123 +181,143 @@ extension Actions on ShelfController {
   }
 
   Widget settings() => ListView(
-    padding: const EdgeInsets.all(16),
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
     children: [
-      Text('本机数据', style: Get.textTheme.titleLarge),
-      ListTile(
-        leading: const Icon(Icons.key),
-        title: Text(store.backupStatus),
-        subtitle: const Text('自动保存文字和二维码内容，不含原图。重装时如钥匙串仍可用，将自动恢复并重新生成二维码。'),
-        onTap:
-            () => guard(() async {
-              await store.backup(rows);
-              update();
-              toast(store.backupStatus);
-            }),
-      ),
-      const Text('手动导出的完整备份含未加密的原图和个人信息，请妥善保管。删除 App 前请先导出。'),
-      ListTile(
-        leading: const Icon(Icons.ios_share),
-        title: const Text('导出完整备份'),
-        onTap:
-            () => guard(() async {
-              final dir = await Directory.systemTemp.createTemp();
-              final file = File(
-                '${dir.path}/随用-${ymd(DateTime.now())}.suiyong',
-              );
-              try {
-                await store.export(file, rows);
-                await ios.invokeMethod('share', file.path);
-              } finally {
-                await discard(file);
-                await dir.delete();
-              }
-            }),
-      ),
-      ListTile(
-        leading: const Icon(Icons.restore),
-        title: const Text('从文件恢复'),
-        onTap:
-            () => guard(() async {
-              final path = await ios.invokeMethod<String>('import');
-              if (path == null) return;
-              try {
-                if (await store.restore(
-                  File(path),
-                  rows,
-                  (file) => ios.invokeMethod<void>('check', file.path),
-                  (n) => ask('覆盖本机数据？', '备份中有 $n 条记录。当前记录将被全部替换。', '覆盖恢复'),
-                )) {
-                  syncReminders();
-                  toast('已恢复本机数据');
-                  if (rows.any(
-                    (r) => r['kind'] == 2 && r['birthday'] && r['notify'],
-                  )) {
-                    await authorize();
-                  }
-                }
-              } finally {
-                await discard(File(path));
-              }
-            }),
-      ),
-      const Divider(),
-      ListTile(
-        title: Text('通知 · $status'),
-        subtitle: Text('已安排 $count 条提醒，最多 64 条。请定期打开应用刷新。'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap:
-            () => guard(() async {
-              if (status == '未请求') {
-                await authorize();
-              } else if (await ios.invokeMethod('settings') != true) {
-                toast('请手动打开系统设置');
-              }
-            }),
-      ),
-      const Divider(),
-      ListTile(
-        title: const Text('记录最后签名日期'),
-        subtitle: Text(
-          signed == null
-              ? '选填，按签名后第 6 天上午 9 点提醒'
-              : '上次签名 ${ymd(signed!)} · 提醒日期为估算值',
+      const _Heading('本机数据'),
+      _Panel([
+        ListTile(
+          leading: const Icon(Icons.key_outlined),
+          title: Text(store.backupStatus),
+          subtitle: const Text('自动保存文字和二维码内容，不含原图。重装时如钥匙串仍可用，将自动恢复并重新生成二维码。'),
+          onTap:
+              () => guard(() async {
+                await store.backup(rows);
+                update();
+                toast(store.backupStatus);
+              }),
         ),
-        onTap:
-            () => guard(() async {
-              final today = DateTime.now();
-              final date = await showDatePicker(
-                context: Get.context!,
-                firstDate: DateTime(2000),
-                lastDate: today,
-                initialDate: today,
-              );
-              if (date == null) return;
-              await ios.invokeMethod('signed', ymd(date));
-              signed = date;
-              store.signature = ymd(date);
-              await store.backup(rows);
-              await authorize();
-            }),
-        trailing:
+        ListTile(
+          leading: const Icon(Icons.ios_share),
+          title: const Text('导出完整备份'),
+          onTap:
+              () => guard(() async {
+                final dir = await Directory.systemTemp.createTemp();
+                final file = File(
+                  '${dir.path}/随用-${ymd(DateTime.now())}.suiyong',
+                );
+                try {
+                  await store.export(file, rows);
+                  await ios.invokeMethod('share', file.path);
+                } finally {
+                  await discard(file);
+                  await dir.delete();
+                }
+              }),
+        ),
+        ListTile(
+          leading: const Icon(Icons.restore),
+          title: const Text('从文件恢复'),
+          onTap:
+              () => guard(() async {
+                final path = await ios.invokeMethod<String>('import');
+                if (path == null) return;
+                try {
+                  if (await store.restore(
+                    File(path),
+                    rows,
+                    (file) => ios.invokeMethod<void>('check', file.path),
+                    (n) => ask('覆盖本机数据？', '备份中有 $n 条记录。当前记录将被全部替换。', '覆盖恢复'),
+                  )) {
+                    syncReminders();
+                    toast('已恢复本机数据');
+                    if (rows.any(
+                      (r) => r['kind'] == 2 && r['birthday'] && r['notify'],
+                    )) {
+                      await authorize();
+                    }
+                  }
+                } finally {
+                  await discard(File(path));
+                }
+              }),
+        ),
+      ], indent: 52),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 10, 4, 12),
+        child: Text(
+          '完整备份含未加密的原图和个人信息，请妥善保管。删除 App 前请先导出。',
+          style: Get.textTheme.bodySmall,
+        ),
+      ),
+      const _Heading('提醒'),
+      _Panel([
+        ListTile(
+          leading: const Icon(Icons.notifications_none_rounded),
+          title: Text('通知 · $status'),
+          subtitle: Text('已安排 $count 条提醒，最多 64 条。请定期打开应用刷新。'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap:
+              () => guard(() async {
+                if (status == '未请求') {
+                  await authorize();
+                } else if (await ios.invokeMethod('settings') != true) {
+                  toast('请手动打开系统设置');
+                }
+              }),
+        ),
+        ListTile(
+          leading: const Icon(Icons.event_outlined),
+          title: const Text('记录最后签名日期'),
+          subtitle: Text(
             signed == null
-                ? null
-                : IconButton(
-                  icon: const Icon(Icons.clear),
-                  onPressed:
-                      () => guard(() async {
-                        await ios.invokeMethod('signed', '');
-                        signed = null;
-                        store.signature = '';
-                        await store.backup(rows);
-                        syncReminders();
-                      }),
-                ),
+                ? '选填，按签名后第 6 天上午 9 点提醒'
+                : '上次签名 ${ymd(signed!)} · 提醒日期为估算值',
+          ),
+          onTap:
+              () => guard(() async {
+                final today = DateTime.now();
+                final date = await showDatePicker(
+                  context: Get.context!,
+                  firstDate: DateTime(2000),
+                  lastDate: today,
+                  initialDate: today,
+                );
+                if (date == null) return;
+                await ios.invokeMethod('signed', ymd(date));
+                signed = date;
+                store.signature = ymd(date);
+                await store.backup(rows);
+                await authorize();
+              }),
+          trailing:
+              signed == null
+                  ? null
+                  : IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed:
+                        () => guard(() async {
+                          await ios.invokeMethod('signed', '');
+                          signed = null;
+                          store.signature = '';
+                          await store.backup(rows);
+                          syncReminders();
+                        }),
+                  ),
+        ),
+      ], indent: 52),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 10, 4, 24),
+        child: Text(
+          '免费个人签名通常为 7 天，以实际描述文件为准。请提前续签，尽量使用相同团队和应用标识覆盖安装。签名到期可能无法启动，通知也可能受系统权限、专注模式影响。',
+          style: Get.textTheme.bodySmall,
+        ),
       ),
-      Text('随用 $version', style: Get.textTheme.titleLarge),
-      const Text(
-        '免费个人签名通常为 7 天，以实际描述文件为准。请提前续签，尽量使用相同团队和应用标识覆盖安装。签名到期可能无法启动，通知也可能受系统权限、专注模式影响。',
+      Text(
+        '随用 $version',
+        textAlign: TextAlign.center,
+        style: Get.textTheme.bodySmall,
       ),
+      const SizedBox(height: 16),
     ],
   );
 }

@@ -17,13 +17,18 @@ class FeedingEntry extends StatelessWidget {
   Widget build(BuildContext context) => Card.filled(
     clipBehavior: Clip.antiAlias,
     child: ListTile(
-      leading: const Icon(Icons.child_care_rounded),
+      leading: const _Mark(Icons.child_care_rounded),
       title: const Text('喂奶记录'),
-      trailing: const Icon(Icons.chevron_right),
+      trailing: const Icon(Icons.chevron_right_rounded),
       onTap: () => Get.to(() => const FeedingPage()),
     ),
   );
 }
+
+// Keep intervals consistent with the seconds displayed on both pages.
+DateTime _feedingTime(RowData row) => DateTime.fromMicrosecondsSinceEpoch(
+  (row['updated'] as int) ~/ 1000000 * 1000000,
+);
 
 String feedingInterval(Duration gap) {
   String two(int n) => n.toString().padLeft(2, '0');
@@ -42,48 +47,38 @@ class _FeedingPageState extends State<FeedingPage> {
 
   @override
   void dispose() {
-    if (pending.isNotEmpty) unawaited(save(Get.find<ShelfController>()));
     scroll.dispose();
     super.dispose();
   }
 
-  final pending = <String, int>{};
-  Timer? saveTimer;
+  Future<void> save(ShelfController c, String id, {int? ml, DateTime? time}) =>
+      c.guard(() async {
+        final next = [
+          for (final row in c.rows)
+            if (row['id'] == id)
+              {
+                ...row,
+                if (ml != null) 'milkMl': ml,
+                if (time != null) 'updated': time.microsecondsSinceEpoch,
+              }
+            else
+              row,
+        ];
+        await c.store.commit(next, c.rows);
+        c.rows
+          ..clear()
+          ..addAll(next);
+        c.update();
+      }, wait: true);
 
-  void adjust(ShelfController c, String id, int ml) {
-    pending[id] = ml;
-    saveTimer?.cancel();
-    saveTimer = Timer(const Duration(milliseconds: 200), () => save(c));
-  }
-
-  Future<void> save(
-    ShelfController c, {
-    ({String id, DateTime time})? edit,
-  }) async {
-    saveTimer?.cancel();
-    if (pending.isEmpty && edit == null) return;
-    final changes = Map.of(pending);
-    pending.clear();
-    await c.guard(() async {
-      // Merge edits into the latest rows so a pending milk save cannot undo a time edit.
-      final next = [
-        for (final row in c.rows)
-          if (changes.containsKey(row['id']) || row['id'] == edit?.id)
-            {
-              ...row,
-              if (changes.containsKey(row['id'])) 'milkMl': changes[row['id']],
-              if (edit != null && row['id'] == edit.id)
-                'updated': edit.time.microsecondsSinceEpoch,
-            }
-          else
-            row,
-      ];
-      await c.store.commit(next, c.rows);
-      c.rows
-        ..clear()
-        ..addAll(next);
-      c.update();
-    }, wait: true);
+  Future<void> editMilk(ShelfController c, RowData record) async {
+    final ml = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _MilkSheet(ml: record['milkMl']),
+    );
+    if (ml == null || ml == record['milkMl']) return;
+    await save(c, record['id'], ml: ml);
   }
 
   Future<void> editTime(ShelfController c, String id, DateTime time) async {
@@ -93,13 +88,24 @@ class _FeedingPageState extends State<FeedingPage> {
       builder: (_) => _TimeSheet(time: time),
     );
     if (adjusted == null) return;
-    await save(c, edit: (id: id, time: adjusted));
+    await save(c, id, time: adjusted);
   }
 
   Future<void> add(ShelfController c) async {
-    await save(c);
     await c.guard(() async {
-      final latest = c.list(feedingKind).firstOrNull;
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      final records = c.list(feedingKind);
+      final now = c.currentTime.microsecondsSinceEpoch;
+      // Feeding edits change updated, while order retains the creation time.
+      final recent = records.any((row) {
+        final int created = row['order'] == 0 ? row['updated'] : row['order'];
+        return created <= now && created > now - Duration.microsecondsPerMinute;
+      });
+      if (recent) {
+        final confirmed = await ask('一分钟内已创建过记录', '是否继续创建新的喂奶记录？', '继续');
+        if (!confirmed || !mounted) return;
+      }
+      final latest = records.firstOrNull;
       await c.change({
         ...fresh(feedingKind),
         'name': '喂奶',
@@ -111,18 +117,20 @@ class _FeedingPageState extends State<FeedingPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('喂奶记录')),
+    appBar: AppBar(
+      title: const Text('喂奶记录'),
+      actions: [
+        TextButton(
+          onPressed: () => Get.to(() => const FeedingHistoryPage()),
+          child: const Text('喂奶历史'),
+        ),
+      ],
+    ),
     body: SafeArea(
       child: GetBuilder<ShelfController>(
         builder: (c) {
           final records = c.list(feedingKind);
-          // Align intervals with the whole seconds shown in the list.
-          final times = [
-            for (final r in records)
-              DateTime.fromMicrosecondsSinceEpoch(
-                (r['updated'] as int) ~/ 1000000 * 1000000,
-              ),
-          ];
+          final times = records.map(_feedingTime).toList();
           final theme = Theme.of(context);
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -136,10 +144,23 @@ class _FeedingPageState extends State<FeedingPage> {
                   label: const Text('新增记录'),
                 ),
               ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: _FeedingElapsed(c, times.firstOrNull),
+              ),
               Expanded(
                 child:
                     times.isEmpty
-                        ? const Center(child: Text('暂无喂奶记录'))
+                        ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const _Mark(Icons.child_care_rounded),
+                              const SizedBox(height: 16),
+                              Text('暂无喂奶记录', style: theme.textTheme.bodyMedium),
+                            ],
+                          ),
+                        )
                         : ListView.separated(
                           controller: scroll,
                           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -189,9 +210,9 @@ class _FeedingPageState extends State<FeedingPage> {
                                 child: Padding(
                                   padding: const EdgeInsets.fromLTRB(
                                     16,
-                                    4,
-                                    8,
-                                    4,
+                                    12,
+                                    16,
+                                    12,
                                   ),
                                   child: Row(
                                     children: [
@@ -202,31 +223,37 @@ class _FeedingPageState extends State<FeedingPage> {
                                           children: [
                                             Text(
                                               clock,
-                                              style: theme.textTheme.titleLarge,
+                                              style: theme.textTheme.titleLarge
+                                                  ?.copyWith(
+                                                    fontFeatures: const [
+                                                      FontFeature.tabularFigures(),
+                                                    ],
+                                                    color:
+                                                        i == 0
+                                                            ? theme
+                                                                .colorScheme
+                                                                .primary
+                                                            : null,
+                                                  ),
                                             ),
                                             Text(
                                               ymd(time),
-                                              style: theme.textTheme.bodyMedium,
+                                              style: theme.textTheme.bodySmall,
                                             ),
                                           ],
                                         ),
                                       ),
-                                      _MilkWheel(
-                                        ml:
-                                            pending[record['id']] ??
-                                            record['milkMl'],
-                                        onChanged:
-                                            (ml) => adjust(c, record['id'], ml),
-                                      ),
-                                      Text(
-                                        'ml',
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                              color:
-                                                  theme
-                                                      .colorScheme
-                                                      .onSurfaceVariant,
-                                            ),
+                                      FilledButton.tonal(
+                                        onPressed: () => editMilk(c, record),
+                                        style: FilledButton.styleFrom(
+                                          minimumSize: const Size(88, 44),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                          ),
+                                          textStyle:
+                                              theme.textTheme.titleMedium,
+                                        ),
+                                        child: Text("${record['milkMl']} ml"),
                                       ),
                                     ],
                                   ),
@@ -241,11 +268,19 @@ class _FeedingPageState extends State<FeedingPage> {
                               child: Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  const Icon(Icons.swap_vert_rounded, size: 18),
+                                  Icon(
+                                    Icons.more_vert_rounded,
+                                    size: 16,
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
                                   const SizedBox(width: 6),
                                   Text(
                                     '间隔 ${feedingInterval(gap)}',
-                                    style: theme.textTheme.labelLarge,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
                                   ),
                                 ],
                               ),
@@ -261,17 +296,90 @@ class _FeedingPageState extends State<FeedingPage> {
   );
 }
 
-class _MilkWheel extends StatefulWidget {
-  const _MilkWheel({required this.ml, required this.onChanged});
+class _FeedingElapsed extends StatefulWidget {
+  const _FeedingElapsed(this.controller, this.last);
 
-  final int ml;
-  final ValueChanged<int> onChanged;
+  final ShelfController controller;
+  final DateTime? last;
 
   @override
-  State<_MilkWheel> createState() => _MilkWheelState();
+  State<_FeedingElapsed> createState() => _FeedingElapsedState();
 }
 
-class _MilkWheelState extends State<_MilkWheel> {
+class _FeedingElapsedState extends State<_FeedingElapsed>
+    with WidgetsBindingObserver {
+  Timer? timer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    restart();
+  }
+
+  @override
+  void didUpdateWidget(_FeedingElapsed oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.last != widget.last) restart();
+  }
+
+  void restart() {
+    timer?.cancel();
+    if (widget.last != null) {
+      timer = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => setState(() {}),
+      );
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      restart();
+      setState(() {});
+    } else {
+      timer?.cancel();
+    }
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final last = widget.last;
+    final gap =
+        last == null ? null : widget.controller.currentTime.difference(last);
+    final value =
+        gap == null
+            ? '--:--:--'
+            : feedingInterval(gap.isNegative ? Duration.zero : gap);
+    final theme = Theme.of(context);
+    return Text(
+      '距上次喂奶  $value',
+      textAlign: TextAlign.center,
+      style: theme.textTheme.titleMedium?.copyWith(
+        color: theme.colorScheme.primary,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+  }
+}
+
+class _MilkSheet extends StatefulWidget {
+  const _MilkSheet({required this.ml});
+  final int ml;
+
+  @override
+  State<_MilkSheet> createState() => _MilkSheetState();
+}
+
+class _MilkSheetState extends State<_MilkSheet> {
   late final controller = FixedExtentScrollController(
     initialItem: widget.ml ~/ milkStep - 1,
   );
@@ -283,19 +391,17 @@ class _MilkWheelState extends State<_MilkWheel> {
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 56,
-    height: 96,
+  Widget build(BuildContext context) => _PickerSheet(
+    title: '调整奶量',
+    onDone:
+        () => Navigator.pop(context, (controller.selectedItem + 1) * milkStep),
     child: CupertinoPicker.builder(
       scrollController: controller,
-      itemExtent: 32,
-      squeeze: 1,
-      onSelectedItemChanged: (index) {
-        // CupertinoPicker already sends selection feedback on iOS.
+      itemExtent: 40,
+      onSelectedItemChanged: (_) {
         if (defaultTargetPlatform != TargetPlatform.iOS) {
           HapticFeedback.selectionClick();
         }
-        widget.onChanged((index + 1) * milkStep);
       },
       itemBuilder:
           (_, index) =>
@@ -303,7 +409,7 @@ class _MilkWheelState extends State<_MilkWheel> {
                   ? null
                   : Center(
                     child: Text(
-                      '${(index + 1) * milkStep}',
+                      '${(index + 1) * milkStep} ml',
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                   ),
@@ -331,6 +437,31 @@ class _TimeSheetState extends State<_TimeSheet> {
   late DateTime selected = initial;
 
   @override
+  Widget build(BuildContext context) => _PickerSheet(
+    title: '调整时间',
+    onDone: () => Navigator.pop(context, selected),
+    child: CupertinoDatePicker(
+      initialDateTime: initial,
+      minimumDate: DateTime(1970, 1, 2),
+      use24hFormat: true,
+      minuteInterval: step,
+      itemExtent: 36,
+      onDateTimeChanged: (value) => selected = value,
+    ),
+  );
+}
+
+class _PickerSheet extends StatelessWidget {
+  const _PickerSheet({
+    required this.title,
+    required this.onDone,
+    required this.child,
+  });
+  final String title;
+  final VoidCallback onDone;
+  final Widget child;
+
+  @override
   Widget build(BuildContext context) => SafeArea(
     child: Column(
       mainAxisSize: MainAxisSize.min,
@@ -344,26 +475,13 @@ class _TimeSheetState extends State<_TimeSheet> {
                 onPressed: () => Navigator.pop(context),
                 child: const Text('取消'),
               ),
-              Text('调整时间', style: Theme.of(context).textTheme.titleMedium),
-              TextButton(
-                onPressed: () => Navigator.pop(context, selected),
-                child: const Text('完成'),
-              ),
+              Text(title, style: Theme.of(context).textTheme.titleMedium),
+              TextButton(onPressed: onDone, child: const Text('完成')),
             ],
           ),
         ),
         const Divider(height: 1),
-        SizedBox(
-          height: 216,
-          child: CupertinoDatePicker(
-            initialDateTime: initial,
-            minimumDate: DateTime(1970, 1, 2),
-            use24hFormat: true,
-            minuteInterval: step,
-            itemExtent: 36,
-            onDateTimeChanged: (value) => selected = value,
-          ),
-        ),
+        SizedBox(height: 216, child: child),
       ],
     ),
   );
