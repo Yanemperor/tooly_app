@@ -353,12 +353,23 @@ class AppDelegate: FlutterAppDelegate, UIImagePickerControllerDelegate,
             recurring ? [.hour, .minute, .second] : [.year, .month, .day, .hour, .minute],
             from: Date(timeIntervalSince1970: ms.doubleValue / 1000))
           if recurring && row["hourly"] as? Bool == true { parts.hour = nil }
+          // A repeating slot one day (or one hour) ahead also matches this second.
+          // Register it after this second without shifting future reminders.
+          let matchesNow = recurring && calendar.date(Date(), matchesComponents: parts)
           parts.calendar = calendar
           if recurring { parts.timeZone = calendar.timeZone }
           let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: recurring)
           group.enter()
-          self.center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
-          { _ in group.leave() }
+          let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
+          let register = {
+            self.center.add(request) { _ in group.leave() }
+          }
+          if matchesNow {
+            self.center.removePendingNotificationRequests(withIdentifiers: [id])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: register)
+          } else {
+            register()
+          }
         }
         group.notify(queue: .main) {
           self.center.getPendingNotificationRequests { pending in

@@ -137,6 +137,7 @@ class _MilkLogState extends State<_MilkLog> {
       builder:
           (_) => _MilkSheet(
             ml: record['milkMl'],
+            step: milkStep(widget.kind),
             title: pumping ? '设置$side吸奶量' : '调整奶量',
           ),
     );
@@ -174,7 +175,9 @@ class _MilkLogState extends State<_MilkLog> {
         'name': name,
         'milkMl': latest?['milkMl'] ?? defaultMilkMl,
       });
-      if (mounted && scroll.hasClients) scroll.jumpTo(0);
+      if (!mounted) return;
+      toast('创建成功');
+      if (scroll.hasClients) scroll.jumpTo(0);
     }, wait: true);
   }
 
@@ -452,7 +455,12 @@ class _FeedingElapsedState extends State<_FeedingElapsed>
 }
 
 class _MilkSheet extends StatefulWidget {
-  const _MilkSheet({required this.ml, required this.title});
+  const _MilkSheet({
+    required this.ml,
+    required this.step,
+    required this.title,
+  });
+  final int step;
   final String title;
   final int ml;
 
@@ -462,7 +470,7 @@ class _MilkSheet extends StatefulWidget {
 
 class _MilkSheetState extends State<_MilkSheet> {
   late final controller = FixedExtentScrollController(
-    initialItem: widget.ml ~/ milkStep - 1,
+    initialItem: widget.ml ~/ widget.step - 1,
   );
 
   @override
@@ -475,7 +483,7 @@ class _MilkSheetState extends State<_MilkSheet> {
   Widget build(BuildContext context) => _PickerSheet(
     title: widget.title,
     onDone:
-        () => Navigator.pop(context, (controller.selectedItem + 1) * milkStep),
+        () => Navigator.pop(context, (controller.selectedItem + 1) * widget.step),
     child: CupertinoPicker.builder(
       scrollController: controller,
       itemExtent: 40,
@@ -490,7 +498,7 @@ class _MilkSheetState extends State<_MilkSheet> {
                   ? null
                   : Center(
                     child: Text(
-                      '${(index + 1) * milkStep} ml',
+                      '${(index + 1) * widget.step} ml',
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                   ),

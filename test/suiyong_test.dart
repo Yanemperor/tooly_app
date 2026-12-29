@@ -15,8 +15,10 @@ RowData friend(int m, int d) =>
 class Memory extends Storage {
   Memory() : super(Directory.systemTemp);
   List<RowData> saved = [];
+  bool failCommit = false;
   @override
   Future<void> commit(List<RowData> rows, List<RowData> old) async {
+    if (failCommit) throw PlatformException(code: 'write', message: '保存失败');
     saved = rows;
   }
 }
@@ -36,7 +38,7 @@ class TestShelf extends ShelfController {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('吸奶记录左右独立计时，奶量按侧继承并可恢复', (t) async {
+  testWidgets('吸奶记录左右独立计时，奶量每格 1 ml，按侧继承并可恢复', (t) async {
     await t.binding.setSurfaceSize(const Size(320, 568));
     addTearDown(() => t.binding.setSurfaceSize(null));
     final start = DateTime(2026, 12, 28, 10);
@@ -62,6 +64,12 @@ void main() {
     );
     final add = find.text('新增吸奶');
     await tap(add.first);
+    expect(find.text('创建成功'), findsOneWidget);
+    await t.pump(const Duration(seconds: 3));
+    await t.pumpAndSettle();
+    await tap(add.first);
+    await tap(find.text('取消'));
+    expect(find.text('创建成功'), findsNothing);
     await tap(find.text('30 ml'));
     expect(find.text('设置左侧吸奶量'), findsOneWidget);
     await t.timedDrag(
@@ -73,6 +81,11 @@ void main() {
     await tap(find.text('完成'));
     c.testTime = start.add(const Duration(seconds: 20));
     await tap(add.last);
+    expect(find.text('创建成功'), findsOneWidget);
+    await tap(find.text('30 ml'));
+    expect(find.text('设置右侧吸奶量'), findsOneWidget);
+    expect(find.text('29 ml'), findsOneWidget);
+    await tap(find.text('完成'));
     final buttons = find.ancestor(
       of: add,
       matching: find.byWidgetPredicate((widget) => widget is FilledButton),
@@ -108,7 +121,7 @@ void main() {
           ..rows.addAll(
             validate({'version': 1, 'rows': (c.store as Memory).saved}),
           );
-    expect(restored.list(leftPumpKind).map((r) => r['milkMl']), [40, 40]);
+    expect(restored.list(leftPumpKind).map((r) => r['milkMl']), [31, 31]);
     expect(restored.list(rightPumpKind).single['milkMl'], 30);
     expect(restored.list(feedingKind), isEmpty);
     await t.pumpWidget(const SizedBox());
@@ -347,6 +360,24 @@ void main() {
     expect(find.text('新增记录'), findsOneWidget);
   });
 
+  for (final (name, page, button) in const [
+    ('喂奶', FeedingPage(), '新增记录'),
+    ('吸奶', PumpingPage(), '新增吸奶'),
+  ]) {
+    testWidgets('$name保存失败时只提示错误', (t) async {
+      final shelf = Get.put<ShelfController>(TestShelf());
+      addTearDown(Get.reset);
+      await t.pumpWidget(GetMaterialApp(home: page));
+      await t.pumpAndSettle();
+      (shelf.store as Memory).failCommit = true;
+      await t.tap(find.text(button).first);
+      await t.pumpAndSettle();
+      expect(shelf.rows, isEmpty);
+      expect(find.text('保存失败'), findsOneWidget);
+      expect(find.text('创建成功'), findsNothing);
+    });
+  }
+
   testWidgets('喂奶计时每秒刷新，重复新增可以取消，满一分钟直接创建', (t) async {
     final start = DateTime(2026, 12, 27, 23, 59, 30);
     final shelf = TestShelf()..testTime = start;
@@ -363,6 +394,7 @@ void main() {
     final add = find.text('新增记录');
     await t.tap(add);
     await t.pumpAndSettle();
+    expect(find.text('创建成功'), findsOneWidget);
     expect(find.textContaining('距上次喂奶  00:00:00'), findsOneWidget);
     shelf.testTime = start.add(const Duration(seconds: 1));
     await t.pump(const Duration(seconds: 1));
@@ -371,6 +403,7 @@ void main() {
         start.subtract(const Duration(hours: 2)).microsecondsSinceEpoch;
     shelf.update();
     shelf.testTime = start.add(const Duration(seconds: 59));
+    await t.pump(const Duration(seconds: 2));
     await t.pumpAndSettle();
     expect(find.textContaining('距上次喂奶  02:00:59'), findsOneWidget);
     await t.tap(add);
@@ -383,11 +416,13 @@ void main() {
     await t.tap(find.text('取消'));
     await t.pumpAndSettle();
     expect(shelf.rows, hasLength(1));
+    expect(find.text('创建成功'), findsNothing);
     shelf.testTime = start.add(const Duration(minutes: 1));
     await t.tap(add);
     await t.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
     expect(shelf.rows, hasLength(2));
+    expect(find.text('创建成功'), findsOneWidget);
     expect(find.textContaining('距上次喂奶  00:00:00'), findsOneWidget);
     await shelf.change(shelf.rows.last, remove: true);
     await t.pumpAndSettle();

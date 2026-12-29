@@ -12,7 +12,7 @@ const leftPumpKind = 4;
 const rightPumpKind = 5;
 bool isPumpKind(int kind) => kind == leftPumpKind || kind == rightPumpKind;
 const defaultMilkMl = 30;
-const milkStep = 10;
+int milkStep(int kind) => isPumpKind(kind) ? 1 : 10;
 String newId() =>
     List.generate(
       16,
@@ -106,7 +106,8 @@ String? invalid(RowData r) {
     case feedingKind:
     case leftPumpKind:
     case rightPumpKind:
-      if (r['milkMl'] < milkStep || r['milkMl'] % milkStep != 0) {
+      final step = milkStep(r['kind']);
+      if (r['milkMl'] < step || r['milkMl'] % step != 0) {
         return '奶量无效';
       }
       if (r['updated'] <= 0 || r['updated'] > 8640000000000000000) {
