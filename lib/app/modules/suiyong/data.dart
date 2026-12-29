@@ -1,6 +1,8 @@
 import 'dart:math';
 import 'package:lunar/lunar.dart';
 
+part 'vitamin_plan.dart';
+
 typedef RowData = Map<String, dynamic>;
 const targets = ['不打开', '闲鱼', '微信', '支付宝', '自定义'];
 const methods = ['自动', '微信', '支付宝', '浏览器'];
@@ -125,9 +127,17 @@ List<RowData> validate(dynamic doc) {
     throw const FormatException();
   }
   final ids = <String>{};
+  bool hasPlan = false;
   final base = fresh(0);
   final feeding = fresh(feedingKind);
   return (doc['rows'] as List).map((r) {
+    if (r is RowData && r['kind'] == vitaminKind) {
+      if (hasPlan || !validPlan(r) || !ids.add(r['id'])) {
+        throw const FormatException();
+      }
+      hasPlan = true;
+      return r;
+    }
     final isFeeding = r is RowData && r['kind'] == feedingKind;
     final isPump = r is RowData && r['kind'] is int && isPumpKind(r['kind']);
     final schema = isFeeding || isPump ? feeding : base;

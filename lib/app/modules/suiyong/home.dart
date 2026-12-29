@@ -12,6 +12,7 @@ import 'storage.dart';
 part 'editor.dart';
 part 'actions.dart';
 part 'feeding.dart';
+part 'vitamins.dart';
 part 'feeding_settings.dart';
 part 'feeding_history.dart';
 part 'dashboard.dart';
@@ -128,7 +129,7 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       error = '';
       syncReminders();
       timer = Timer.periodic(const Duration(minutes: 1), (_) {
-        if (dateOnly(now) != dateOnly(DateTime.now())) syncReminders();
+        if (dateOnly(now) != dateOnly(currentTime)) syncReminders();
       });
     } catch (_) {
       error = '无法读取本机数据或钥匙串，请解锁并检查存储空间后点按重试';
@@ -164,10 +165,19 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
     }
     syncing = true;
     try {
+      final plan = vitaminPlan;
+      final upcomingAlerts = [
+        ...reminders(rows, now, signed: signed),
+        if (plan != null) ...plan.evenings(now),
+      ]..sort((a, b) {
+        final byTime = (a['at'] as int).compareTo(b['at']);
+        return byTime == 0 ? (a['id'] as String).compareTo(b['id']) : byTime;
+      });
       final all = [
+        if (plan?.milestone(now) case final alert?) alert,
         ...feedingReminders(now),
         ...pumpingReminders(now),
-        ...reminders(rows, now, signed: signed),
+        ...upcomingAlerts,
       ];
       limited = all.length > 64;
       final info =
@@ -180,7 +190,9 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       if (status == '已授权' && count != all.take(64).length) status = '部分调度失败';
       if (!isClosed) update();
       final id = await ios.invokeMethod<String>('tap');
-      if (id != null && id.startsWith('feeding.') && !isClosed) {
+      if (id != null && id.startsWith('vitamin.') && !isClosed) {
+        Get.to(() => const VitaminPage());
+      } else if (id != null && id.startsWith('feeding.') && !isClosed) {
         Get.to(() => const FeedingPage());
       } else if (id != null && id.startsWith('pumping.') && !isClosed) {
         Get.to(() => const PumpingPage());
@@ -250,7 +262,9 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
     rows
       ..clear()
       ..addAll(next);
-    if (r['kind'] == 2 || milkReminderEnabled(r['kind'])) {
+    if (r['kind'] == vitaminKind ||
+        r['kind'] == 2 ||
+        milkReminderEnabled(r['kind'])) {
       syncReminders();
     } else {
       update();

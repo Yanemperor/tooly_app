@@ -86,6 +86,7 @@ class _Dashboard extends StatelessWidget {
         if (kind == feedingKind) ...[
           const FeedingEntry(),
           const PumpingEntry(),
+          const VitaminEntry(),
         ] else
           preview(kind),
         const SizedBox(height: 16),

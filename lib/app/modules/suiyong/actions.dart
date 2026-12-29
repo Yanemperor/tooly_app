@@ -257,9 +257,10 @@ extension Actions on ShelfController {
                   )) {
                     syncReminders();
                     toast('已恢复本机数据');
-                    if (rows.any(
-                      (r) => r['kind'] == 2 && r['birthday'] && r['notify'],
-                    )) {
+                    if (vitaminPlan != null ||
+                        rows.any(
+                          (r) => r['kind'] == 2 && r['birthday'] && r['notify'],
+                        )) {
                       await authorize();
                     }
                   }

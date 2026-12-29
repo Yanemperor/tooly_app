@@ -6,7 +6,7 @@ class RecordsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListView(
     padding: const EdgeInsets.all(16),
-    children: const [FeedingEntry(), PumpingEntry()],
+    children: const [FeedingEntry(), PumpingEntry(), VitaminEntry()],
   );
 }
 

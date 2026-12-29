@@ -208,6 +208,16 @@ class AppDelegate: FlutterAppDelegate, UIImagePickerControllerDelegate,
       center.requestAuthorization(options: [.alert, .sound]) { ok, _ in
         DispatchQueue.main.async { result(ok) }
       }
+    case "vitaminStock":
+      guard let body = call.arguments as? String else { result(failure("库存无效")); return }
+      let content = UNMutableNotificationContent()
+      content.title = "维生素补货提醒"
+      content.body = body
+      content.sound = .default
+      let request = UNNotificationRequest(identifier: "vitamin.stock", content: content, trigger: nil)
+      center.add(request) { error in
+        DispatchQueue.main.async { result(error == nil) }
+      }
     case "schedule": schedule(call.arguments as? [[String: Any]] ?? [], result)
     case "pick", "import":
       guard pending == nil else {
@@ -344,6 +354,7 @@ class AppDelegate: FlutterAppDelegate, UIImagePickerControllerDelegate,
           let pumping = id.hasPrefix("pumping.")
           let recurring = feeding || pumping
           content.title = pumping ? "吸奶器提醒" : feeding ? "喂奶提醒" : (id == "signature" ? "续签提醒" : "生日提醒")
+          if id.hasPrefix("vitamin.") { content.title = "维生素 AD 记录" }
           content.body = body
           content.sound = .default
           var calendar = Calendar(identifier: .gregorian)
