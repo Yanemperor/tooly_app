@@ -9,6 +9,8 @@ import 'package:get/get.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'data.dart';
 import 'storage.dart';
+import 'account.dart';
+part 'profile.dart';
 part 'editor.dart';
 part 'actions.dart';
 part 'feeding.dart';
@@ -20,7 +22,7 @@ part 'dashboard.dart';
 enum _Tab {
   home('首页', Icons.home_outlined),
   features('功能', Icons.grid_view_rounded),
-  settings('设置', Icons.settings_outlined);
+  profile('我的', Icons.person_outline_rounded);
 
   const _Tab(this.label, this.icon);
   final String label;
@@ -89,6 +91,21 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
     FocusManager.instance.primaryFocus?.unfocus();
     _tab = tab;
     update();
+  }
+
+  final account = RyuAccount();
+
+  void _openSettings() {
+    Get.to(
+      () => GetBuilder<ShelfController>(
+        builder:
+            (c) => Scaffold(
+              appBar: AppBar(title: const Text('设置')),
+              body: c.settings(),
+            ),
+      ),
+      routeName: '/settings',
+    );
   }
 
   void _open(int kind) {
@@ -196,8 +213,9 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
         Get.to(() => const FeedingPage());
       } else if (id != null && id.startsWith('pumping.') && !isClosed) {
         Get.to(() => const PumpingPage());
-      } else if (id == "signature") {
-        _select(_Tab.settings);
+      } else if (id == 'signature' && !isClosed) {
+        _select(_Tab.profile);
+        _openSettings();
       } else if (id != null && !isClosed) {
         _select(_Tab.features);
         _open(2);
@@ -369,7 +387,7 @@ class Home extends StatelessWidget {
                   : switch (c._tab) {
                     _Tab.home => _Dashboard(c),
                     _Tab.features => _Features(c),
-                    _Tab.settings => c.settings(),
+                    _Tab.profile => _Profile(c),
                   },
           bottomNavigationBar: NavigationBar(
             selectedIndex: c._tab.index,

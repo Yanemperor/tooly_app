@@ -156,6 +156,7 @@ void main() {
       await t.pumpAndSettle();
     }
 
+    await tap('我的');
     await tap('设置');
     await tap('吸奶器提醒');
     expect(c.pumpingSince, isNull);
@@ -235,7 +236,9 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    await t.tap(find.widgetWithText(NavigationDestination, '设置'));
+    await t.tap(find.widgetWithText(NavigationDestination, '我的'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(ListTile, '设置'));
     await t.pumpAndSettle();
     expect(
       t.getTopLeft(find.text('功能设置')).dy,
@@ -711,7 +714,8 @@ void main() {
     await t.tap(find.text('功能'));
     await t.pumpAndSettle();
     expect(find.widgetWithText(ListTile, '设置'), findsNothing);
-    expect(find.widgetWithText(NavigationDestination, '设置'), findsOneWidget);
+    expect(find.widgetWithText(NavigationDestination, '设置'), findsNothing);
+    expect(find.widgetWithText(NavigationDestination, '我的'), findsOneWidget);
     for (final title in ['文案', '照片', '朋友', '记录']) {
       expect(find.widgetWithText(ListTile, title), findsOneWidget);
     }
@@ -765,7 +769,9 @@ void main() {
     await t.pumpAndSettle();
     await t.pageBack();
     await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(NavigationDestination, '设置'));
+    await t.tap(find.widgetWithText(NavigationDestination, '我的'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(ListTile, '设置'));
     await t.pumpAndSettle();
     expect(find.text('本机数据'), findsOneWidget);
   });
