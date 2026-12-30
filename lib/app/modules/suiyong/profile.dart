@@ -20,6 +20,7 @@ class _ProfileState extends State<_Profile> {
   }
 
   Future<void> _restore() async {
+    final shelf = widget.shelf;
     final before = (account.email, account.nickname);
     if (error != null) {
       setState(() {
@@ -30,6 +31,10 @@ class _ProfileState extends State<_Profile> {
     final foreground = busy;
     try {
       await account.restore();
+      if (shelf.shares.viewer != null &&
+          shelf.shares.viewer != account.userId) {
+        await shelf.disconnect();
+      }
     } catch (e) {
       if (!mounted || account.hasSnapshot) return;
       error = e is AccountError ? e.message : '无法读取本机登录信息';
@@ -44,6 +49,7 @@ class _ProfileState extends State<_Profile> {
     if (!await ask('退出龙联账号？', '本机记录会保留。', '退出登录') || !mounted) return;
     setState(() => busy = true);
     try {
+      await widget.shelf.disconnect();
       await account.logout();
       error = null;
     } catch (e) {
@@ -93,6 +99,17 @@ class _ProfileState extends State<_Profile> {
         ]),
         const SizedBox(height: 16),
         _Panel([
+          if (signedIn)
+            ListTile(
+              leading: const Icon(Icons.group_outlined),
+              title: const Text('数据共享'),
+              subtitle:
+                  widget.shelf.guest
+                      ? Text('当前数据 · ${widget.shelf.shares.active!.email}')
+                      : null,
+              trailing: const Icon(Icons.chevron_right),
+              onTap: busy ? null : () => Get.to(() => const _SharingPage()),
+            ),
           ListTile(
             leading: const Icon(Icons.settings_outlined),
             title: const Text('设置'),

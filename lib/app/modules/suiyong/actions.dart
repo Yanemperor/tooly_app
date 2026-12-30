@@ -210,19 +210,20 @@ extension Actions on ShelfController {
       ]),
       const SizedBox(height: 12),
       const _Heading('系统设置'),
-      _systemLabel('本机数据'),
+      _systemLabel(guest ? '共享数据 · ${shares.active!.email}' : '本机数据'),
       _Panel([
-        ListTile(
-          leading: const Icon(Icons.key_outlined),
-          title: Text(store.backupStatus),
-          subtitle: const Text('自动保存文字和二维码内容，不含原图。重装时如钥匙串仍可用，将自动恢复并重新生成二维码。'),
-          onTap:
-              () => guard(() async {
-                await store.backup(rows);
-                update();
-                toast(store.backupStatus);
-              }),
-        ),
+        if (!guest)
+          ListTile(
+            leading: const Icon(Icons.key_outlined),
+            title: Text(store.backupStatus),
+            subtitle: const Text('自动保存文字和二维码内容，不含原图。重装时如钥匙串仍可用，将自动恢复并重新生成二维码。'),
+            onTap:
+                () => guard(() async {
+                  await store.backup(rows);
+                  update();
+                  toast(store.backupStatus);
+                }),
+          ),
         ListTile(
           leading: const Icon(Icons.ios_share),
           title: const Text('导出完整备份'),
@@ -253,7 +254,11 @@ extension Actions on ShelfController {
                     File(path),
                     rows,
                     (file) => ios.invokeMethod<void>('check', file.path),
-                    (n) => ask('覆盖本机数据？', '备份中有 $n 条记录。当前记录将被全部替换。', '覆盖恢复'),
+                    (n) => ask(
+                      store.upload == null ? '覆盖本机数据？' : '覆盖本机和共享数据？',
+                      '备份中有 $n 条记录。当前记录将被全部替换。',
+                      '覆盖恢复',
+                    ),
                   )) {
                     syncReminders();
                     toast('已恢复本机数据');
@@ -313,8 +318,8 @@ extension Actions on ShelfController {
                 if (date == null) return;
                 await ios.invokeMethod('signed', ymd(date));
                 signed = date;
-                store.signature = ymd(date);
-                await store.backup(rows);
+                personal.signature = ymd(date);
+                await personal.backup(guest ? await personal.load() : rows);
                 await authorize();
               }),
           trailing:
@@ -326,8 +331,10 @@ extension Actions on ShelfController {
                         () => guard(() async {
                           await ios.invokeMethod('signed', '');
                           signed = null;
-                          store.signature = '';
-                          await store.backup(rows);
+                          personal.signature = '';
+                          await personal.backup(
+                            guest ? await personal.load() : rows,
+                          );
                           syncReminders();
                         }),
                   ),

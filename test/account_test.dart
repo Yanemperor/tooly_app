@@ -76,6 +76,7 @@ void main() {
     }
 
     await tap('我的');
+    expect(find.text('数据共享'), findsNothing);
     await tap('登录龙联账号');
     await t.enterText(find.byType(TextField), 'bad');
     await tap('获取验证码');
@@ -94,8 +95,10 @@ void main() {
       matches(r'^[a-z0-9]+\.[a-f0-9]{32}$'),
     );
     expect(find.text('小狸'), findsOneWidget);
+    expect(find.text('数据共享'), findsOneWidget);
     await tap('退出登录');
     await tap('退出登录');
+    expect(find.text('数据共享'), findsNothing);
     expect(requests.last.path, 'session/logout');
     expect(requests.last.headers['Authorization'], 'Bearer rys_test');
     expect(find.text('登录龙联账号'), findsOneWidget);

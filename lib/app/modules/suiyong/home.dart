@@ -9,8 +9,10 @@ import 'package:get/get.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'data.dart';
 import 'storage.dart';
+import 'share_data.dart';
 import 'account.dart';
 part 'profile.dart';
+part 'sharing.dart';
 part 'editor.dart';
 part 'actions.dart';
 part 'feeding.dart';
@@ -83,6 +85,9 @@ Future<String?> choose(String title, List<String> items) =>
 
 class ShelfController extends GetxController with WidgetsBindingObserver {
   late Storage store;
+  late Storage personal;
+  late final shares = Shares(account);
+  bool switching = false, checkingShares = false;
   final rows = <RowData>[];
   _Tab _tab = _Tab.home;
   int count = 0;
@@ -139,13 +144,19 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       );
       version = await ios.invokeMethod<String>('version') ?? '';
       store.signature = await ios.invokeMethod<String>("signature") ?? "";
-      await loadMilkSettings();
-      rows.addAll(await store.load());
+      rows
+        ..clear()
+        ..addAll(await store.load());
+      await loadMilkSettings(store.settings.isEmpty ? null : store.settings);
       signed = DateTime.tryParse(store.signature);
+      personal = store;
+      await startSharing();
       ready = true;
       error = '';
       syncReminders();
+      if (!guest) unawaited(autoRefresh());
       timer = Timer.periodic(const Duration(minutes: 1), (_) {
+        unawaited(autoRefresh());
         if (dateOnly(now) != dateOnly(currentTime)) syncReminders();
       });
     } catch (_) {
@@ -157,6 +168,7 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
   @override
   void onClose() {
     timer?.cancel();
+    shares.client.close(force: true);
     ios.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     super.onClose();
@@ -164,7 +176,10 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) syncReminders();
+    if (state == AppLifecycleState.resumed) {
+      syncReminders();
+      unawaited(autoRefresh());
+    }
   }
 
   bool syncing = false, again = false;
@@ -248,6 +263,8 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
     busy = true;
     try {
       await action();
+    } on ShareError catch (e) {
+      toast(e.message);
     } on PlatformException catch (e) {
       toast(e.message ?? '系统操作失败');
     } catch (_) {
@@ -365,37 +382,68 @@ class Home extends StatelessWidget {
   @override
   Widget build(BuildContext context) => GetBuilder<ShelfController>(
     builder:
-        (c) => Scaffold(
-          appBar: AppBar(
-            centerTitle: false,
-            title: Text(
-              c._tab.label,
-              style: Theme.of(context).textTheme.headlineMedium,
+        (c) => AbsorbPointer(
+          absorbing: c.switching,
+          child: Scaffold(
+            appBar: AppBar(
+              bottom:
+                  c.switching && c._tab != _Tab.profile
+                      ? const PreferredSize(
+                        preferredSize: Size.fromHeight(3),
+                        child: LinearProgressIndicator(),
+                      )
+                      : null,
+              actions: [
+                if (c.ready &&
+                    c._tab == _Tab.home &&
+                    c.shares.received.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: c.chooseOwner,
+                    icon: const Icon(Icons.expand_more),
+                    label: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: MediaQuery.sizeOf(context).width * .5,
+                      ),
+                      child: Text(
+                        c.guest
+                            ? c.shares.active!.email
+                            : '自己 · ${c.shares.received.first.email}${c.shares.received.length > 1 ? " 等" : ""}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+              ],
+              centerTitle: false,
+              title: Text(
+                c._tab.label,
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
             ),
-          ),
-          body:
-              !c.ready
-                  ? Center(
-                    child:
-                        c.error.isEmpty
-                            ? const CircularProgressIndicator()
-                            : TextButton(
-                              onPressed: c.load,
-                              child: Text(c.error),
-                            ),
-                  )
-                  : switch (c._tab) {
-                    _Tab.home => _Dashboard(c),
-                    _Tab.features => _Features(c),
-                    _Tab.profile => _Profile(c),
-                  },
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: c._tab.index,
-            onDestinationSelected: (i) => c._select(_Tab.values[i]),
-            destinations: [
-              for (final tab in _Tab.values)
-                NavigationDestination(icon: Icon(tab.icon), label: tab.label),
-            ],
+            body:
+                !c.ready
+                    ? Center(
+                      child:
+                          c.error.isEmpty
+                              ? const CircularProgressIndicator()
+                              : TextButton(
+                                onPressed: c.load,
+                                child: Text(c.error),
+                              ),
+                    )
+                    : switch (c._tab) {
+                      _Tab.home => _Dashboard(c),
+                      _Tab.features => _Features(c),
+                      _Tab.profile => _Profile(c),
+                    },
+            bottomNavigationBar: NavigationBar(
+              selectedIndex: c._tab.index,
+              onDestinationSelected: (i) => c._select(_Tab.values[i]),
+              destinations: [
+                for (final tab in _Tab.values)
+                  NavigationDestination(icon: Icon(tab.icon), label: tab.label),
+              ],
+            ),
           ),
         ),
   );

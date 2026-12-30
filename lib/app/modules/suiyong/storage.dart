@@ -14,6 +14,8 @@ class Storage {
           .map<String>((r) => r['image'])
           .toSet();
   final MethodChannel? channel;
+  RowData settings = {};
+  Future<RowData> Function(List<RowData>, RowData)? upload;
   String signature = '';
   String backupStatus = '暂无备份';
   bool backupFailed = false;
@@ -22,6 +24,7 @@ class Storage {
     if (await index.exists()) {
       final doc = jsonDecode(await index.readAsString());
       final rows = validate(doc);
+      settings = doc['settings'] as RowData? ?? {};
       for (final id in images(rows)) {
         if (!await image(id).exists()) throw const FormatException();
       }
@@ -81,17 +84,40 @@ class Storage {
     }
   }
 
-  Future<void> _saveIndex(List<RowData> rows) async {
+  Future<void> _saveIndex(List<RowData> rows, [RowData? prefs]) async {
     final tmp = File('${index.path}.tmp');
     await tmp.writeAsString(
-      jsonEncode({'version': 1, 'rows': rows, 'cleared': rows.isEmpty}),
+      jsonEncode({
+        'version': 1,
+        'rows': rows,
+        'cleared': rows.isEmpty,
+        'settings': prefs ?? settings,
+      }),
       flush: true,
     );
     await tmp.rename(index.path);
   }
 
   Future<void> commit(List<RowData> rows, List<RowData> old) async {
-    await _saveIndex(rows);
+    await save(rows, old, settings);
+  }
+
+  Future<void> save(
+    List<RowData> rows,
+    List<RowData> old,
+    RowData prefs,
+  ) async {
+    final confirmed = await upload?.call(rows, prefs);
+    await install(rows, old, confirmed ?? prefs);
+  }
+
+  Future<void> install(
+    List<RowData> rows,
+    List<RowData> old,
+    RowData prefs,
+  ) async {
+    await _saveIndex(rows, prefs);
+    settings = prefs;
     await backup(rows);
     for (final id in images(old).difference(images(rows))) {
       await discard(image(id));

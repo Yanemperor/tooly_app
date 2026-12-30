@@ -27,6 +27,15 @@ class RyuAccount {
   static const _tokenKey = 'ryulink.session';
   // Public Logto Native application ID for both email challenge and session.
   static const _appId = 's2kwpnl37dcxld2wwnwvu';
+  String? userId;
+  Future<String> session(String expected) async {
+    final token = await _storage.read(key: _tokenKey);
+    if (token == null || userId != expected) {
+      throw const AccountError('请重新登录', 401);
+    }
+    return token;
+  }
+
   String? email;
   String? nickname;
   bool _loaded = false;
@@ -107,6 +116,7 @@ class RyuAccount {
   void _profile(Map data, [String? fallback]) {
     final user = data['user'];
     if (user is! Map) throw const AccountError('无法获取账号信息');
+    userId = user['id']?.toString();
     email = user['email'] as String? ?? fallback ?? '';
     nickname = user['nickname'] as String?;
     _loaded = true;
@@ -164,7 +174,7 @@ class RyuAccount {
   }
 
   void _signedOut() {
-    email = nickname = null;
+    userId = email = nickname = null;
     _loaded = true;
   }
 

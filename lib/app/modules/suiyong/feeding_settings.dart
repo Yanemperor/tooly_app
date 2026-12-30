@@ -12,11 +12,25 @@ const _intervals = {
 };
 
 extension FeedingSettings on ShelfController {
-  Future<void> loadMilkSettings() async {
+  RowData get milkSettings => {
+    'feedingSettings': {
+      'since': feedingSince?.millisecondsSinceEpoch ?? 0,
+      'minutes': feedingMinutes,
+    },
+    'pumpingSettings': {
+      'since': pumpingSince?.millisecondsSinceEpoch ?? 0,
+      'minutes': pumpingMinutes,
+    },
+  };
+
+  Future<void> loadMilkSettings([RowData? settings]) async {
     for (final pumping in [false, true]) {
-      final prefs = await ios.invokeMapMethod<String, dynamic>(
-        pumping ? 'pumpingSettings' : 'feedingSettings',
-      );
+      final key = pumping ? 'pumpingSettings' : 'feedingSettings';
+      final prefs =
+          settings?[key] as RowData? ??
+          (settings != null
+              ? null
+              : await ios.invokeMapMethod<String, dynamic>(key));
       final stamp = prefs?['since'] as int? ?? 0;
       final since =
           stamp > 0 ? DateTime.fromMillisecondsSinceEpoch(stamp) : null;
@@ -52,10 +66,20 @@ extension FeedingSettings on ShelfController {
     }
     final since = enabled ? previous ?? currentTime : null;
     final interval = minutes ?? (pumping ? pumpingMinutes : feedingMinutes);
-    await ios.invokeMethod(pumping ? 'pumpingSettings' : 'feedingSettings', {
+    final key = pumping ? 'pumpingSettings' : 'feedingSettings';
+    final prefs = {
       'since': since?.millisecondsSinceEpoch ?? 0,
       'minutes': interval,
-    });
+    };
+    if (store.upload != null || store.settings.containsKey(key)) {
+      await store.save(rows, rows, {
+        ...store.settings,
+        ...milkSettings,
+        key: prefs,
+      });
+    } else {
+      await ios.invokeMethod(key, prefs);
+    }
     if (pumping) {
       pumpingSince = since;
       pumpingMinutes = interval;

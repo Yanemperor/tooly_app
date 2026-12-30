@@ -139,6 +139,8 @@ class _EditorState extends State<Editor> {
     setState(() => working = true);
     try {
       await action();
+    } on ShareError catch (e) {
+      toast(e.message);
     } on PlatformException catch (e) {
       toast(e.message ?? '系统操作失败');
     } catch (_) {
