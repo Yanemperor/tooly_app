@@ -236,6 +236,7 @@ class _VitaminPageState extends State<VitaminPage> {
   ];
 
   List<Widget> daily(VitaminPlan p, DateTime now) {
+    final colors = Theme.of(context).colorScheme;
     final v = p.scheduled(now);
     final done = p.history.containsKey(ymd(now));
     final dates = p.history.keys.toList()..sort((a, b) => b.compareTo(a));
@@ -258,17 +259,41 @@ class _VitaminPageState extends State<VitaminPage> {
               now,
             ).isBefore(clamped(p.birth.year + 1, p.birth.month, p.birth.day)))
           const Text('宝宝已满一岁，照片中的 AD 包装标注为 0–1 岁。请先与医生确认适用规格。'),
-        FilledButton.icon(
-          onPressed: done ? null : () => confirm(now),
-          icon: Icon(done ? Icons.check_circle : Icons.check_circle_outline),
-          label: Text(
-            done
-                ? '今日已确认服用'
-                : p.stock(v) == 0
-                ? '补充新药'
-                : '确认已服用',
+        if (done)
+          Container(
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              color: colors.secondaryContainer,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              children: [
+                Icon(Icons.check_circle, color: colors.onSecondaryContainer),
+                Text(
+                  '今日已服用',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: colors.onSecondaryContainer,
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: colors.onSurface,
+              side: BorderSide(color: colors.onSurfaceVariant),
+              minimumSize: const Size.fromHeight(48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: () => confirm(now),
+            child: Text(p.stock(v) == 0 ? '补充新药' : '点击确认已服用'),
           ),
-        ),
         for (final drug in Vitamin.values)
           if (p.stock(drug) < 5)
             ListTile(
