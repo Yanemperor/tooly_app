@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Response;
 import 'package:tooly_app/app/modules/suiyong/account.dart';
 import 'package:tooly_app/app/modules/suiyong/home.dart';
+import 'package:tooly_app/app/modules/suiyong/storage.dart';
 
 class AccountShelf extends ShelfController {
   AccountShelf(this._account);
@@ -15,6 +17,7 @@ class AccountShelf extends ShelfController {
   RyuAccount get account => _account;
   @override
   Future<void> load() async {
+    personal = store = Storage(Directory.systemTemp);
     ready = true;
     update();
   }

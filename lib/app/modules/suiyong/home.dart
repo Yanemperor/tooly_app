@@ -13,6 +13,7 @@ import 'share_data.dart';
 import 'account.dart';
 part 'profile.dart';
 part 'sharing.dart';
+part 'permissions.dart';
 part 'editor.dart';
 part 'actions.dart';
 part 'feeding.dart';
@@ -114,6 +115,7 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
   }
 
   void _open(int kind) {
+    if (!showsGroup(kind)) return;
     if (kind == 2) search = '';
     Get.to(() => _FeaturePage(kind), routeName: '/feature/$kind');
   }
@@ -155,7 +157,7 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       error = '';
       syncReminders();
       if (!guest) unawaited(autoRefresh());
-      timer = Timer.periodic(const Duration(minutes: 1), (_) {
+      timer = Timer.periodic(const Duration(seconds: 15), (_) {
         unawaited(autoRefresh());
         if (dateOnly(now) != dateOnly(currentTime)) syncReminders();
       });
@@ -223,15 +225,15 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
       if (!isClosed) update();
       final id = await ios.invokeMethod<String>('tap');
       if (id != null && id.startsWith('vitamin.') && !isClosed) {
-        Get.to(() => const VitaminPage());
+        if (allows(vitaminKind)) Get.to(() => const VitaminPage());
       } else if (id != null && id.startsWith('feeding.') && !isClosed) {
-        Get.to(() => const FeedingPage());
+        if (allows(feedingKind)) Get.to(() => const FeedingPage());
       } else if (id != null && id.startsWith('pumping.') && !isClosed) {
-        Get.to(() => const PumpingPage());
+        if (allows(leftPumpKind)) Get.to(() => const PumpingPage());
       } else if (id == 'signature' && !isClosed) {
         _select(_Tab.profile);
         _openSettings();
-      } else if (id != null && !isClosed) {
+      } else if (id != null && !isClosed && allows(2)) {
         _select(_Tab.features);
         _open(2);
         final r = rows.firstWhereOrNull((r) => r['kind'] == 2 && r['id'] == id);
@@ -249,6 +251,20 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
     }
   }
 
+  bool _exporting = false;
+
+  Future<void> exportBackup() async {
+    final dir = await Directory.systemTemp.createTemp();
+    final file = File('${dir.path}/随用-${ymd(DateTime.now())}.suiyong');
+    try {
+      await store.export(file, rows);
+      await ios.invokeMethod('share', file.path);
+    } finally {
+      await discard(file);
+      await dir.delete();
+    }
+  }
+
   Completer<void>? _activeAction;
 
   Future<void> guard(
@@ -263,6 +279,7 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
     busy = true;
     try {
       await action();
+      if (store.hasPending) toast("已保存到本机，联网后自动同步");
     } on ShareError catch (e) {
       toast(e.message);
     } on PlatformException catch (e) {
@@ -287,11 +304,25 @@ class ShelfController extends GetxController with WidgetsBindingObserver {
         'order': r['order'] == 0 ? now : r['order'],
       });
     }
+    final staged = <File>[];
     try {
-      if (photo != null) await File(photo).copy(store.image(r['image']).path);
+      if (photo != null) {
+        final file = store.image(r['image']);
+        staged.add(file);
+        await File(photo).copy(file.path);
+      } else if (!remove &&
+          r['kind'] == 1 &&
+          r['rebuilt'] &&
+          !rows.any(
+            (prev) => prev['id'] == r['id'] && prev['text'] == r['text'],
+          )) {
+        await store.rebuildQr(next.last, staged);
+      }
       await store.commit(next, rows);
     } catch (_) {
-      if (photo != null) await discard(store.image(r['image']));
+      for (final file in staged) {
+        await discard(file);
+      }
       rethrow;
     }
     rows

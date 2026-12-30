@@ -6,7 +6,12 @@ class RecordsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListView(
     padding: const EdgeInsets.all(16),
-    children: const [FeedingEntry(), PumpingEntry(), VitaminEntry()],
+    children: [
+      if (Get.find<ShelfController>().allows(feedingKind)) const FeedingEntry(),
+      if (Get.find<ShelfController>().allows(leftPumpKind))
+        const PumpingEntry(),
+      if (Get.find<ShelfController>().allows(vitaminKind)) const VitaminEntry(),
+    ],
   );
 }
 
@@ -455,11 +460,7 @@ class _FeedingElapsedState extends State<_FeedingElapsed>
 }
 
 class _MilkSheet extends StatefulWidget {
-  const _MilkSheet({
-    required this.ml,
-    required this.step,
-    required this.title,
-  });
+  const _MilkSheet({required this.ml, required this.step, required this.title});
   final int step;
   final String title;
   final int ml;
@@ -483,7 +484,8 @@ class _MilkSheetState extends State<_MilkSheet> {
   Widget build(BuildContext context) => _PickerSheet(
     title: widget.title,
     onDone:
-        () => Navigator.pop(context, (controller.selectedItem + 1) * widget.step),
+        () =>
+            Navigator.pop(context, (controller.selectedItem + 1) * widget.step),
     child: CupertinoPicker.builder(
       scrollController: controller,
       itemExtent: 40,

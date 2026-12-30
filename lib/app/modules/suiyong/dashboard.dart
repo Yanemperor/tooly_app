@@ -81,16 +81,19 @@ class _Dashboard extends StatelessWidget {
     key: const PageStorageKey('home'),
     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
     children: [
-      for (final kind in [0, 1, feedingKind]) ...[
-        _Heading(tabs[kind], onTap: () => c._open(kind)),
-        if (kind == feedingKind) ...[
-          const FeedingEntry(),
-          const PumpingEntry(),
-          const VitaminEntry(),
-        ] else
-          preview(kind),
-        const SizedBox(height: 16),
-      ],
+      if (c.guest && ![0, 1, feedingKind].any(c.showsGroup))
+        const Center(child: Text('暂无共享的首页内容')),
+      for (final kind in [0, 1, feedingKind])
+        if (c.showsGroup(kind)) ...[
+          _Heading(tabs[kind], onTap: () => c._open(kind)),
+          if (kind == feedingKind) ...[
+            if (c.allows(feedingKind)) const FeedingEntry(),
+            if (c.allows(leftPumpKind)) const PumpingEntry(),
+            if (c.allows(vitaminKind)) const VitaminEntry(),
+          ] else
+            preview(kind),
+          const SizedBox(height: 16),
+        ],
     ],
   );
 
@@ -179,13 +182,16 @@ class _Features extends StatelessWidget {
     padding: const EdgeInsets.all(16),
     children: [
       _Panel([
+        if (c.guest && ![0, 1, 2, feedingKind].any(c.showsGroup))
+          const ListTile(title: Text('对方暂未开放任何功能')),
         for (int kind = 0; kind < tabs.length; kind++)
-          ListTile(
-            leading: _Mark(icons[kind]),
-            title: Text(tabs[kind]),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: () => c._open(kind),
-          ),
+          if (c.showsGroup(kind))
+            ListTile(
+              leading: _Mark(icons[kind]),
+              title: Text(tabs[kind]),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => c._open(kind),
+            ),
       ], indent: 68),
     ],
   );

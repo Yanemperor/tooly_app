@@ -58,6 +58,7 @@ class _FeedingHistoryPageState extends State<FeedingHistoryPage> {
       }
       return PageView.builder(
         controller: pages,
+        reverse: true,
         itemCount: last.difference(first).inDays + 1,
         onPageChanged: (value) => setState(() => index = value),
         itemBuilder: (_, i) {
@@ -197,7 +198,7 @@ class _DailyFeeds extends StatelessWidget {
           const _Heading('喂奶明细'),
           _Panel([
             row('时间', '奶量 (ml)', '间隔', header: true),
-            for (int i = 0; i < feeds.length; i++)
+            for (int i = feeds.length - 1; i >= 0; i--)
               row(
                 feeds[i].time.toIso8601String().substring(11, 19),
                 feeds[i].ml.toString(),

@@ -7,46 +7,70 @@ import 'data.dart';
 import 'account.dart';
 import 'storage.dart';
 
+part 'record_sync.dart';
+
 class ShareError implements Exception {
   const ShareError(this.message, [this.code]);
   final String message;
   final int? code;
 }
 
-Future<RowData> snapshot(
-  Storage store,
-  List<RowData> rows,
-  RowData settings,
-) async {
-  final photos = <String, String>{};
-  for (final id in store.images(rows)) {
-    photos[id] = base64Encode(await store.image(id).readAsBytes());
-  }
-  return {'version': 1, 'rows': rows, 'photos': photos, 'settings': settings};
-}
+// Preserve the v1 envelope for older clients, but never send local files.
+RowData snapshot(List<RowData> rows, RowData settings) => {
+  'version': 1,
+  'photos': <String, String>{},
+  'settings': settings,
+  'rows': [
+    for (final row in rows)
+      if (row['kind'] != 1)
+        row
+      else if (photoUrl(row['text']))
+        {
+          ...fresh(1),
+          for (final key in ['id', 'name', 'updated', 'order', 'pin', 'method'])
+            key: row[key],
+          'text': (row['text'] as String).trim(),
+          'rebuilt': true,
+        },
+  ],
+};
 
-// Never reuse a remote image name as a local path or overwrite an active photo.
 Future<List<RowData>> installSnapshot(
   Storage store,
   RowData doc,
-  List<RowData> old,
-  Future<void> Function(File) check,
-) async {
+  List<RowData> old, {
+  bool keepLocalPhotos = true,
+}) async {
   final staged = <File>[];
-  final ids = <String, String>{};
   try {
     final rows = validate(doc);
-    final photos = doc['photos'] as RowData;
-    for (final id in store.images(rows)) {
-      final file = store.image(ids[id] = newId());
-      staged.add(file);
-      await file.writeAsBytes(base64Decode(photos[id] as String), flush: true);
-      await check(file);
-    }
-    for (final row in rows) {
-      if (row['kind'] == 1 && row['image'] != '') {
-        row['image'] = ids[row['image']];
+    final local = {
+      for (final r in old)
+        if (r['kind'] == 1) r['id']: r,
+    };
+    final incoming = {for (final r in rows) r['id']};
+    // Ignore legacy photo blobs and remote filenames. Only trust files
+    // already associated with this record in the active local directory.
+    for (final row in rows.where((r) => r['kind'] == 1)) {
+      final prior = local[row['id']];
+      if (prior != null &&
+          prior['text'].trim() == row['text'].trim() &&
+          prior['image'] != '' &&
+          await store.image(prior['image']).exists()) {
+        row['image'] = prior['image'];
+        row['rebuilt'] = prior['rebuilt'];
+      } else {
+        row['image'] = '';
+        row['rebuilt'] = true;
+        if (photoUrl(row['text'])) await store.rebuildQr(row, staged);
       }
+    }
+    if (keepLocalPhotos) {
+      rows.addAll(
+        local.values.where(
+          (r) => !photoUrl(r['text']) && !incoming.contains(r['id']),
+        ),
+      );
     }
     await store.install(rows, old, doc['settings'] as RowData);
     return rows;
@@ -129,16 +153,32 @@ class Shares {
     String action,
     RowData body, [
     ShareLink? link,
+    String method = 'POST',
+    String? op,
   ]) async {
     if (!kDebugMode && !client.options.baseUrl.startsWith('https://')) {
       throw const ShareError('共享服务需要 HTTPS');
     }
     try {
       final token = await account.session(viewer!);
-      final res = await client.post(
+      final api = action.startsWith('v2/');
+      final res = await client.request(
         action,
-        data: {...body, 'viewer': viewer, if (link != null) 'id': link.id},
-        options: Options(headers: {'Authorization': 'Bearer $token'}),
+        queryParameters: method == 'GET' ? body : null,
+        data:
+            method == 'GET'
+                ? null
+                : api
+                ? body
+                : {...body, 'viewer': viewer, if (link != null) 'id': link.id},
+        options: Options(
+          method: method,
+          headers: {
+            'Authorization': 'Bearer $token',
+            if (api) 'X-Space-Id': link!.id,
+            if (op != null) 'Idempotency-Key': op,
+          },
+        ),
       );
       if (res.data is! RowData) throw const ShareError('共享服务响应异常');
       return res.data as RowData;
@@ -151,6 +191,7 @@ class Shares {
         403 => '共享已关闭或访问权限已失效',
         404 => '共享码无效或已过期',
         409 => '其他人已修改数据，本次未保存。请回到首页刷新后重试',
+        422 => '共享权限已变更，请返回首页刷新',
         413 => '共享数据超过服务容量限制',
         400 => '请检查邮箱、共享码或数据格式',
         _ => '共享同步未确认，请检查网络后刷新',
@@ -162,13 +203,6 @@ class Shares {
     store.upload =
         link == null
             ? null
-            : (rows, prefs) async {
-              if (prefs['id'] != link.id) throw const ShareError('请先刷新共享数据');
-              final result = await request('write', {
-                'revision': prefs['revision'],
-                'data': await snapshot(store, rows, prefs),
-              }, link);
-              return {...prefs, 'revision': result['revision'] as int};
-            };
+            : (rows, old, prefs) => saveChanges(store, link, rows, old, prefs);
   }
 }

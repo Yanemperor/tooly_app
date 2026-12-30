@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:tooly_app/common/suiyong_theme.dart';
 import 'package:flutter/material.dart';
@@ -34,6 +35,13 @@ class TestShelf extends ShelfController {
     ready = true;
     update();
   }
+}
+
+class ExportShelf extends TestShelf {
+  final share = Completer<void>();
+
+  @override
+  Future<void> exportBackup() => share.future;
 }
 
 void main() {
@@ -213,6 +221,29 @@ void main() {
     expect(next(), DateTime(2026, 12, 26, 0, 10));
   });
 
+  testWidgets('导出完整备份时显示加载状态，分享结束后恢复', (t) async {
+    final shelf = ExportShelf();
+    Get.put<ShelfController>(shelf);
+    addTearDown(Get.reset);
+    await t.pumpWidget(const GetMaterialApp(home: Home()));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(NavigationDestination, '我的'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(ListTile, '设置'));
+    await t.pumpAndSettle();
+    final export = find.text('导出完整备份');
+    await t.ensureVisible(export);
+    await t.tap(export);
+    await t.pump();
+    final tile = find.widgetWithText(ListTile, '正在导出完整备份…');
+    expect(t.widget<ListTile>(tile).onTap, isNull);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    shelf.share.complete();
+    await t.pumpAndSettle();
+    expect(export, findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
   testWidgets('喂奶设置默认关闭，授权后可修改间隔，关闭后取消调度', (t) async {
     final c = Get.put<ShelfController>(TestShelf());
     addTearDown(Get.reset);
@@ -338,12 +369,15 @@ void main() {
     expect(find.text('奶量变化 (ml)'), findsOneWidget);
     expect(find.text('08:30:15'), findsNWidgets(2));
     expect(find.text('23:59:59'), findsNothing);
-    await t.drag(find.text('奶量变化 (ml)'), const Offset(300, 0));
+    final latest = t.getCenter(find.text('120'));
+    expect(latest.dy, lessThan(t.getCenter(find.text('90')).dy));
+    expect(latest.dy, t.getCenter(find.text('08:30:15').last).dy);
+    await t.drag(find.text('奶量变化 (ml)'), const Offset(-300, 0));
     await t.pumpAndSettle();
     expect(find.text('2025-12-31'), findsOneWidget);
     expect(find.text('60 ml'), findsOneWidget);
     expect(find.text('23:59:59'), findsOneWidget);
-    await t.drag(find.text('23:59:59'), const Offset(-300, 0));
+    await t.drag(find.text('23:59:59'), const Offset(300, 0));
     await t.pumpAndSettle();
     expect(find.text('210 ml'), findsOneWidget);
     await t.tap(find.byTooltip('后一天'));

@@ -48,6 +48,23 @@ RowData fresh(int kind) => {
   'minute': 540,
 };
 
+bool photoUrl(String value) {
+  final text = value.trim();
+  final uri = Uri.tryParse(text);
+  if (uri == null ||
+      !uri.hasScheme ||
+      uri.userInfo.isNotEmpty ||
+      uri.scheme == 'data' ||
+      RegExp(r'\s').hasMatch(text)) {
+    return false;
+  }
+  if (['http', 'https'].contains(uri.scheme)) return webLink(text);
+  return text.contains('://') &&
+      uri.hasAuthority &&
+      uri.host.isNotEmpty &&
+      custom(text);
+}
+
 bool webLink(String s) {
   final u = Uri.tryParse(s);
   return u != null &&

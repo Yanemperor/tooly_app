@@ -193,20 +193,23 @@ extension Actions on ShelfController {
   Widget settings() => ListView(
     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
     children: [
-      const _Heading('功能设置'),
+      if (allows(feedingKind) || allows(leftPumpKind)) const _Heading('功能设置'),
       _Panel([
-        ListTile(
-          leading: const Icon(Icons.child_care_rounded),
-          title: const Text('喂奶设置'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Get.to(() => const _FeedingSettingsPage()),
-        ),
-        ListTile(
-          leading: const Icon(Icons.water_drop_outlined),
-          title: const Text('吸奶器提醒'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Get.to(() => const _FeedingSettingsPage(pumping: true)),
-        ),
+        if (allows(feedingKind))
+          ListTile(
+            leading: const Icon(Icons.child_care_rounded),
+            title: const Text('喂奶设置'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Get.to(() => const _FeedingSettingsPage()),
+          ),
+        if (allows(leftPumpKind))
+          ListTile(
+            leading: const Icon(Icons.water_drop_outlined),
+            title: const Text('吸奶器提醒'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap:
+                () => Get.to(() => const _FeedingSettingsPage(pumping: true)),
+          ),
       ]),
       const SizedBox(height: 12),
       const _Heading('系统设置'),
@@ -225,55 +228,62 @@ extension Actions on ShelfController {
                 }),
           ),
         ListTile(
-          leading: const Icon(Icons.ios_share),
-          title: const Text('导出完整备份'),
+          leading:
+              _exporting
+                  ? const SizedBox.square(
+                    dimension: 24,
+                    child: CircularProgressIndicator(strokeWidth: 2.5),
+                  )
+                  : const Icon(Icons.ios_share),
+          title: Text(_exporting ? '正在导出完整备份…' : '导出完整备份'),
           onTap:
-              () => guard(() async {
-                final dir = await Directory.systemTemp.createTemp();
-                final file = File(
-                  '${dir.path}/随用-${ymd(DateTime.now())}.suiyong',
-                );
-                try {
-                  await store.export(file, rows);
-                  await ios.invokeMethod('share', file.path);
-                } finally {
-                  await discard(file);
-                  await dir.delete();
-                }
-              }),
-        ),
-        ListTile(
-          leading: const Icon(Icons.restore),
-          title: const Text('从文件恢复'),
-          onTap:
-              () => guard(() async {
-                final path = await ios.invokeMethod<String>('import');
-                if (path == null) return;
-                try {
-                  if (await store.restore(
-                    File(path),
-                    rows,
-                    (file) => ios.invokeMethod<void>('check', file.path),
-                    (n) => ask(
-                      store.upload == null ? '覆盖本机数据？' : '覆盖本机和共享数据？',
-                      '备份中有 $n 条记录。当前记录将被全部替换。',
-                      '覆盖恢复',
-                    ),
-                  )) {
-                    syncReminders();
-                    toast('已恢复本机数据');
-                    if (vitaminPlan != null ||
-                        rows.any(
-                          (r) => r['kind'] == 2 && r['birthday'] && r['notify'],
-                        )) {
-                      await authorize();
+              _exporting
+                  ? null
+                  : () => guard(() async {
+                    _exporting = true;
+                    update();
+                    try {
+                      await exportBackup();
+                    } finally {
+                      _exporting = false;
+                      update();
                     }
-                  }
-                } finally {
-                  await discard(File(path));
-                }
-              }),
+                  }),
         ),
+        if (!guest)
+          ListTile(
+            leading: const Icon(Icons.restore),
+            title: const Text('从文件恢复'),
+            onTap:
+                () => guard(() async {
+                  final path = await ios.invokeMethod<String>('import');
+                  if (path == null) return;
+                  try {
+                    if (await store.restore(
+                      File(path),
+                      rows,
+                      (file) => ios.invokeMethod<void>('check', file.path),
+                      (n) => ask(
+                        store.upload == null ? '覆盖本机数据？' : '覆盖本机和共享数据？',
+                        '备份中有 $n 条记录。当前记录将被全部替换。',
+                        '覆盖恢复',
+                      ),
+                    )) {
+                      syncReminders();
+                      toast('已恢复本机数据');
+                      if (vitaminPlan != null ||
+                          rows.any(
+                            (r) =>
+                                r['kind'] == 2 && r['birthday'] && r['notify'],
+                          )) {
+                        await authorize();
+                      }
+                    }
+                  } finally {
+                    await discard(File(path));
+                  }
+                }),
+          ),
       ], indent: 52),
       Padding(
         padding: const EdgeInsets.fromLTRB(4, 10, 4, 12),

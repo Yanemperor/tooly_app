@@ -48,6 +48,22 @@ extension Sharing on ShelfController {
     }
   }
 
+  Future<List<String>> pendingSpaces() async {
+    final pending = <String>[];
+    if (personal.hasPending) pending.add('自己');
+    for (final link in shares.received) {
+      if (link.id == shares.selected) {
+        if (store.hasPending) pending.add(link.email);
+      } else if (validId(link.id)) {
+        final cached = Storage(
+          Directory('${personal.dir.path}/shared-${link.id}'),
+        );
+        if (await cached.hasSavedPending()) pending.add(link.email);
+      }
+    }
+    return pending;
+  }
+
   Future<void> disconnect() async {
     if (shares.viewer == null) return;
     if (guest) await switchData(null, refresh: false);
@@ -112,14 +128,21 @@ extension Sharing on ShelfController {
     ShareLink link, [
     RowData? downloaded,
   ]) async {
-    final result =
-        downloaded ??
-        await shares.request('read', {
-          if (target.settings['id'] == link.id)
-            'revision': target.settings['revision'],
-        }, link);
-    if (result['data'] == null) return old;
-    final doc = result['data'] as RowData;
+    RowData? doc;
+    try {
+      doc = await shares.download(target, old, link, downloaded);
+    } on ShareError catch (e) {
+      if (!target.hasPending || ![400, 409, 413, 422].contains(e.code)) rethrow;
+      if (!await ask(
+        '离线修改未能同步',
+        '共享数据或权限已变更。重新载入将丢弃此空间待同步的修改。取消后可先导出本机数据。',
+        '重新载入',
+      )) {
+        throw const ShareError('已保留本机修改，等待处理');
+      }
+      doc = await shares.download(target, old, link, null, reset: true);
+    }
+    if (doc == null) return old;
     final settings = doc['settings'] as RowData;
     for (final key in ['feedingSettings', 'pumpingSettings']) {
       final pref = settings[key];
@@ -130,16 +153,11 @@ extension Sharing on ShelfController {
         throw const FormatException();
       }
     }
-    doc['settings'] = {
-      ...settings,
-      'id': link.id,
-      'revision': result['revision'] as int,
-    };
     return installSnapshot(
       target,
       doc,
       old,
-      (file) => ios.invokeMethod<void>('check', file.path),
+      keepLocalPhotos: identical(target, personal),
     );
   }
 
@@ -157,8 +175,14 @@ extension Sharing on ShelfController {
       }
     } on ShareError catch (e) {
       if (e.code == 401) {
-        await disconnect();
+        if (guest) await switchData(null, refresh: false);
         await account.restore();
+        if (account.userId != shares.viewer) {
+          shares.received = [];
+          shares.mine = null;
+          shares.bind(store, null);
+          update();
+        }
       }
       if (e.code == 403) {
         if (guest) {
@@ -203,10 +227,15 @@ extension Sharing on ShelfController {
         identical(link, shares.active);
     checkingShares = true;
     try {
-      final result = await shares.request('read', {
-        if (prefs['id'] == link.id) 'revision': prefs['revision'],
-      }, link);
-      if (current() && result['data'] != null) {
+      // Check connectivity without blocking navigation while offline.
+      final result = await shares.changes(link, prefs);
+      if (current() && source.hasPending) {
+        await shareTask(refreshData);
+        return;
+      }
+      if (current() &&
+          (result['reset'] == true ||
+              result['nextCursor'] != prefs['revision'])) {
         await shareTask(() => refreshData(result));
       }
     } on ShareError catch (e) {
@@ -301,7 +330,13 @@ class _SharingPageState extends State<_SharingPage> {
       }
       if (!mounted || route?.isCurrent != true) return;
       setState(() => applying = true);
-      if (replacing) {
+      if (replacing ||
+          status['mine'] != null &&
+              !c.guest &&
+              !c.shares.initialized(
+                c.personal.settings,
+                ShareLink.from(status['mine']),
+              )) {
         if (c.guest) await c.switchData(null, refresh: false);
         final next = await c.pull(
           c.personal,
@@ -338,21 +373,23 @@ class _SharingPageState extends State<_SharingPage> {
   Future<void> enable() async {
     if (!await ask(
       '开启共享？',
-      '文案、照片原图、朋友、记录和提醒设置将上传到服务器。拿到共享码的登录用户可以查看、修改和删除这些数据。',
+      '个人数据会同步到服务器，照片仅同步链接。默认只开放记录，接收者可以查看、修改和删除已开放的内容。你可以在权限设置中调整。',
       '开启共享',
     )) {
       return;
     }
     await c.shareTask(() async {
+      final prefs = {...c.milkSettings, 'permissions': _defaults};
+      final operations = initialOperations(c.rows, prefs);
       final result = await c.shares.request('enable', {
-        'data': await snapshot(c.store, c.rows, c.milkSettings),
+        'operations': operations,
       });
       await c.catalog(result);
-      await c.store.install(c.rows, c.rows, {
-        ...c.milkSettings,
-        'id': c.shares.mine!.id,
-        'revision': 1,
-      });
+      await c.store.install(
+        c.rows,
+        c.rows,
+        initialSettings(operations, prefs, c.shares.mine!.id, c.shares.viewer!),
+      );
       visible = false;
     });
   }
@@ -383,7 +420,18 @@ class _SharingPageState extends State<_SharingPage> {
       return PopScope(
         canPop: !applying && !c.switching,
         child: Scaffold(
-          appBar: AppBar(title: const Text('数据共享')),
+          appBar: AppBar(
+            title: const Text('数据共享'),
+            actions: [
+              TextButton(
+                onPressed:
+                    loading || error != null || c.switching
+                        ? null
+                        : () => Get.to(() => const _PermissionsPage()),
+                child: const Text('权限设置'),
+              ),
+            ],
+          ),
           body:
               loading
                   ? const Center(child: CircularProgressIndicator())
@@ -409,7 +457,11 @@ class _SharingPageState extends State<_SharingPage> {
                             title: const Text('开启共享'),
                             value: code != null,
                             subtitle: Text(
-                              c.guest ? '请回首页切换到自己后管理共享' : '共享文案、照片、朋友、记录和提醒设置',
+                              c.guest
+                                  ? '请回首页切换到自己后管理共享'
+                                  : code == null
+                                  ? '默认仅共享记录'
+                                  : '可在右上角调整共享范围',
                             ),
                             onChanged:
                                 c.guest
@@ -490,11 +542,20 @@ class _SharingPageState extends State<_SharingPage> {
                                     '退出后需要重新输入共享码才能查看 ${l.email} 的数据。',
                                     '退出',
                                   )) {
-                                    await c.shareTask(
-                                      () async => c.catalog(
+                                    await c.shareTask(() async {
+                                      final target = Storage(
+                                        Directory(
+                                          '${c.personal.dir.path}/shared-${l.id}',
+                                        ),
+                                      );
+                                      final cached = await target.load();
+                                      if (target.hasPending) {
+                                        await s.flush(target, cached, l);
+                                      }
+                                      await c.catalog(
                                         await s.request('leave', {}, l),
-                                      ),
-                                    );
+                                      );
+                                    });
                                   }
                                 },
                               ),
@@ -504,6 +565,10 @@ class _SharingPageState extends State<_SharingPage> {
                           padding: EdgeInsets.all(12),
                           child: Text('切换后，修改会同步给共享者，本机提醒也将跟随切换。账号和登录状态保持不变。'),
                         ),
+                        if (s.active != null && c.store.hasPending)
+                          Text(
+                            '本机有 ${c.store.settings["pending"].length} 项修改待同步，联网后自动重试。',
+                          ),
                         if (s.active != null)
                           OutlinedButton(
                             onPressed: () => c.shareTask(c.refreshData),

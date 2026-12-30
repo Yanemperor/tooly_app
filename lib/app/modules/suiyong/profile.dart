@@ -46,16 +46,32 @@ class _ProfileState extends State<_Profile> {
   }
 
   Future<void> _logout() async {
-    if (!await ask('退出龙联账号？', '本机记录会保留。', '退出登录') || !mounted) return;
     setState(() => busy = true);
     try {
-      await widget.shelf.disconnect();
-      await account.logout();
-      error = null;
-    } catch (e) {
-      toast(e is AccountError ? e.message : '无法清除本机登录信息');
+      final shelf = widget.shelf;
+      await shelf.guard(() async {
+        final pending = await shelf.pendingSpaces();
+        if (!mounted) return;
+        final confirmed =
+            pending.isEmpty
+                ? await ask('退出龙联账号？', '本机记录会保留。', '退出登录')
+                : await ask(
+                  '还有未同步的修改',
+                  '${pending.join('、')} 有修改尚未上传。退出会清空待同步队列和收到的共享缓存，个人记录保留。建议先取消，切换到对应空间刷新数据。',
+                  '放弃同步并退出',
+                );
+        if (!confirmed || !mounted) return;
+        try {
+          await shelf.disconnect();
+          await account.logout();
+          error = null;
+        } on AccountError catch (e) {
+          toast(e.message);
+        }
+      }, wait: true);
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
-    if (mounted) setState(() => busy = false);
   }
 
   @override

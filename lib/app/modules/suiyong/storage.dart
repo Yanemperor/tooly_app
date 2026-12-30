@@ -15,18 +15,62 @@ class Storage {
           .toSet();
   final MethodChannel? channel;
   RowData settings = {};
-  Future<RowData> Function(List<RowData>, RowData)? upload;
+  Future<void> Function(List<RowData>, List<RowData>, RowData)? upload;
+  bool get hasPending => (settings['pending'] as List?)?.isNotEmpty == true;
+
+  // Inspect inactive spaces without rebuilding images or changing their files.
+  Future<bool> hasSavedPending() async {
+    if (!await index.exists()) return false;
+    final doc = jsonDecode(await index.readAsString()) as RowData;
+    return (doc['settings']?['pending'] as List?)?.isNotEmpty == true;
+  }
+
+  Future<void> checkpoint(List<RowData> rows, RowData prefs) async {
+    await _saveIndex(rows, prefs);
+    settings = prefs;
+  }
+
   String signature = '';
   String backupStatus = '暂无备份';
   bool backupFailed = false;
+
+  Future<void> rebuildQr(RowData row, List<File> staged) async {
+    row['rebuilt'] = true;
+    row['image'] = '';
+    final text = (row['text'] as String).trim();
+    if (text.isEmpty) return;
+    // Guest stores have no Keychain channel but can still render QR codes.
+    final renderer = channel ?? const MethodChannel('suiyong');
+    final jpg = await renderer.invokeMethod<Uint8List>('makeQR', text);
+    if (jpg == null || jpg.isEmpty) return;
+    final file = image(row['image'] = newId());
+    staged.add(file);
+    await file.writeAsBytes(jpg, flush: true);
+  }
 
   Future<List<RowData>> load() async {
     if (await index.exists()) {
       final doc = jsonDecode(await index.readAsString());
       final rows = validate(doc);
       settings = doc['settings'] as RowData? ?? {};
-      for (final id in images(rows)) {
-        if (!await image(id).exists()) throw const FormatException();
+      final staged = <File>[];
+      try {
+        for (final row in rows.where((r) => r['kind'] == 1)) {
+          if (row['image'] != '' && await image(row['image']).exists()) {
+            continue;
+          }
+          if (photoUrl(row['text'])) {
+            await rebuildQr(row, staged);
+          } else if (row['image'] != '') {
+            throw const FormatException();
+          }
+        }
+        if (staged.isNotEmpty) await _saveIndex(rows);
+      } catch (_) {
+        for (final file in staged) {
+          await discard(file);
+        }
+        rethrow;
       }
       // An explicit clear must win even if the last Keychain write failed.
       if (rows.isNotEmpty || doc['cleared'] == true || channel == null) {
@@ -42,14 +86,7 @@ class Storage {
     final staged = <File>[];
     try {
       for (final r in rows.where((r) => r['kind'] == 1)) {
-        r['rebuilt'] = true;
-        r['image'] = '';
-        if (r['text'] == '') continue;
-        final jpg = await channel!.invokeMethod<Uint8List>('makeQR', r['text']);
-        if (jpg == null || jpg.isEmpty) continue;
-        final file = image(r['image'] = newId());
-        staged.add(file);
-        await file.writeAsBytes(jpg, flush: true);
+        await rebuildQr(r, staged);
       }
       if (signature.isEmpty && saved.isNotEmpty) {
         await channel!.invokeMethod('signed', saved);
@@ -107,8 +144,12 @@ class Storage {
     List<RowData> old,
     RowData prefs,
   ) async {
-    final confirmed = await upload?.call(rows, prefs);
-    await install(rows, old, confirmed ?? prefs);
+    final sync = upload;
+    if (sync != null) {
+      await sync(rows, old, prefs);
+    } else {
+      await install(rows, old, prefs);
+    }
   }
 
   Future<void> install(
@@ -116,8 +157,11 @@ class Storage {
     List<RowData> old,
     RowData prefs,
   ) async {
-    await _saveIndex(rows, prefs);
-    settings = prefs;
+    await checkpoint(rows, prefs);
+    await finishInstall(rows, old);
+  }
+
+  Future<void> finishInstall(List<RowData> rows, List<RowData> old) async {
     await backup(rows);
     for (final id in images(old).difference(images(rows))) {
       await discard(image(id));
